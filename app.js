@@ -2753,7 +2753,7 @@ function ensureAtlasWasm() {
   if (!ATLAS_WASM_P) {
     ATLAS_WASM_P = new Promise((res) => {
       const s = document.createElement('script');
-      s.src = 'livia-wasm.js?v=20261115a';
+      s.src = 'livia-wasm.js?v=20261201a';
       s.onload = () => { if (!window.LiviaWasm) ATLAS_WASM_P = null; (window.LiviaWasm ? window.LiviaWasm.ready() : Promise.resolve(false)).then(res); };
       s.onerror = () => { s.remove(); ATLAS_WASM_P = null; res(false); };
       document.head.appendChild(s);
@@ -2762,7 +2762,7 @@ function ensureAtlasWasm() {
   return ATLAS_WASM_P;
 }
 function runClip(rows, gene, cut, progress = null) {   // progress({ n, pairs, thinned }): what the worker is about to cluster
-  if (!CLIPW) { CLIPW = new Worker('clipworker.js?v=20261115a'); CLIPW.onmessage = (e) => { const w = clipWait.get(e.data.id); if (!w) return;
+  if (!CLIPW) { CLIPW = new Worker('clipworker.js?v=20261201a'); CLIPW.onmessage = (e) => { const w = clipWait.get(e.data.id); if (!w) return;
     if (e.data.stage) { if (w.progress) w.progress(e.data); return; }
     clipWait.delete(e.data.id); e.data.ok ? w.resolve(e.data) : w.reject(new Error(e.data.message)); }; }
   const id = ++clipSeq;

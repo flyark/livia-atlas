@@ -16,7 +16,7 @@ let loaded = false;
 self.onmessage = (ev) => {
   const { id, livia, rows, gene, cut } = ev.data;
   try {
-    if (!loaded) { importScripts('livia-wasm.js?v=20261115a', livia + 'js/clip-pipeline.js?v=20261006a', livia + 'js/clip-clustering.js?v=20261115a', 'clipfast.js?v=20261002a'); loaded = true; }
+    if (!loaded) { importScripts('livia-wasm.js?v=20261201a', livia + 'js/clip-pipeline.js?v=20261006a', livia + 'js/clip-clustering.js?v=20261115a', 'clipfast.js?v=20261002a'); loaded = true; }
     const hasWasm = typeof LiviaWasm === 'object' && LiviaWasm && LiviaWasm.isReady();
     const limit = hasWasm ? LIMIT_WASM : LIMIT_JS;
     let use = rows, thinned = null;
