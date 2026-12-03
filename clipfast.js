@@ -8,19 +8,59 @@
 const CLIPFast = (() => {
   // cosine distance between residue sets, 1 − |A∩B| / (√|A| √|B|), as a square matrix of Float32Array rows
   function cosineDistMatrix(fingerprints) {
+    const MAX_BITSET_RESIDUE = 200000;
+    const MAX_BITSET_U32 = 32000000; // 128 MB hard cap against huge residue-index OOM
     const n = fingerprints.length, D = new Array(n);
     for (let i = 0; i < n; i++) D[i] = new Float32Array(n);
-    let L = 0; for (const f of fingerprints) for (const r of f) if (r > L) L = r;
-    const W = (L >> 5) + 1, bits = new Uint32Array(n * W), norm = new Float64Array(n);   // each fingerprint as a bitset
-    for (let i = 0; i < n; i++) { const o = i * W; for (const r of fingerprints[i]) bits[o + (r >> 5)] |= 1 << (r & 31); norm[i] = Math.sqrt(fingerprints[i].length); }
-    const pop = (x) => { x -= (x >>> 1) & 0x55555555; x = (x & 0x33333333) + ((x >>> 2) & 0x33333333); return (((x + (x >>> 4)) & 0x0F0F0F0F) * 0x01010101) >>> 24; };
+    if (n <= 1) return D;
+    let L = 0;
+    for (const f of fingerprints) for (const r of f) if (r > L) L = r;
+    const W = L <= MAX_BITSET_RESIDUE ? ((L >>> 5) + 1) : 0;
+    if (W > 0 && n * W <= MAX_BITSET_U32) {
+      const bits = new Uint32Array(n * W), norm = new Float64Array(n);   // each fingerprint as a bitset
+      const pop = (x) => { x -= (x >>> 1) & 0x55555555; x = (x & 0x33333333) + ((x >>> 2) & 0x33333333); return (((x + (x >>> 4)) & 0x0F0F0F0F) * 0x01010101) >>> 24; };
+      for (let i = 0; i < n; i++) {
+        const o = i * W; let cnt = 0;
+        for (const r of fingerprints[i]) {
+          if (r < 0 || r > L) continue;
+          const idx = o + (r >>> 5), m = 1 << (r & 31);
+          if (!(bits[idx] & m)) { bits[idx] |= m; cnt++; }
+        }
+        norm[i] = Math.sqrt(cnt);
+      }
+      for (let i = 0; i < n; i++) {
+        const oi = i * W, Di = D[i];
+        for (let j = i + 1; j < n; j++) {
+          const oj = j * W; let inter = 0;
+          for (let w = 0; w < W; w++) { const x = bits[oi + w] & bits[oj + w]; if (x) inter += pop(x); }
+          let d = norm[i] === 0 || norm[j] === 0 ? 1 : 1 - inter / (norm[i] * norm[j]);
+          if (d < 0) d = 0;
+          Di[j] = d; D[j][i] = d;
+        }
+      }
+      return D;
+    }
+    // Sparse sorted-array fallback when residue indices are very large (no dense bitset allocation)
+    const rows = fingerprints.map((f) => {
+      const u = [...new Set(f.filter((r) => Number.isFinite(r) && r >= 0))].sort((a, b) => a - b);
+      return u;
+    });
+    const norm = rows.map((u) => Math.sqrt(u.length));
     for (let i = 0; i < n; i++) {
-      const oi = i * W, Di = D[i];
+      const a = rows[i], na = a.length, Di = D[i];
       for (let j = i + 1; j < n; j++) {
-        const oj = j * W; let inter = 0;
-        for (let w = 0; w < W; w++) { const x = bits[oi + w] & bits[oj + w]; if (x) inter += pop(x); }
-        let d = norm[i] === 0 || norm[j] === 0 ? 1 : 1 - inter / (norm[i] * norm[j]);
-        if (d < 0) d = 0;
+        const b = rows[j], nb = b.length;
+        let d = 1;
+        if (na > 0 && nb > 0) {
+          let ia = 0, ib = 0, inter = 0;
+          while (ia < na && ib < nb) {
+            if (a[ia] === b[ib]) { inter++; ia++; ib++; }
+            else if (a[ia] < b[ib]) ia++;
+            else ib++;
+          }
+          d = 1 - inter / (norm[i] * norm[j]);
+          if (d < 0) d = 0;
+        }
         Di[j] = d; D[j][i] = d;
       }
     }

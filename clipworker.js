@@ -13,10 +13,45 @@
 const LIMIT_JS = 4000;
 const LIMIT_WASM = 12000;
 let loaded = false;
+const cancelled = new Set();
+
+function ensureLoaded(livia) {
+  if (loaded) return;
+  importScripts('livia-wasm.js?v=20261203', livia + 'js/clip-pipeline.js?v=20261203', livia + 'js/clip-clustering.js?v=20261115a', 'clipfast.js?v=20261203');
+  loaded = true;
+}
+
 self.onmessage = (ev) => {
-  const { id, livia, rows, gene, cut } = ev.data;
+  const msg = ev.data || {};
+  if (msg.type === 'cancel') {
+    if (msg.id != null) {
+      cancelled.add(msg.id);
+      if (cancelled.size > 200) cancelled.delete(cancelled.values().next().value);
+    }
+    return;
+  }
+  if (msg.type === 'warmup') {
+    try {
+      if (msg.livia) ensureLoaded(msg.livia);
+      self.postMessage({ type: 'warmup', ok: true, wasm: !!(typeof LiviaWasm === 'object' && LiviaWasm && LiviaWasm.isReady()) });
+    } catch (e) {
+      self.postMessage({ type: 'warmup', ok: false, message: String(e && e.message || e) });
+    }
+    return;
+  }
+  const { id, livia, rows, gene, cut } = msg;
+  if (id != null && cancelled.has(id)) {
+    cancelled.delete(id);
+    self.postMessage({ id, ok: false, cancelled: true });
+    return;
+  }
   try {
-    if (!loaded) { importScripts('livia-wasm.js?v=20261201a', livia + 'js/clip-pipeline.js?v=20261006a', livia + 'js/clip-clustering.js?v=20261115a', 'clipfast.js?v=20261002a'); loaded = true; }
+    ensureLoaded(livia);
+    if (id != null && cancelled.has(id)) {
+      cancelled.delete(id);
+      self.postMessage({ id, ok: false, cancelled: true });
+      return;
+    }
     const hasWasm = typeof LiviaWasm === 'object' && LiviaWasm && LiviaWasm.isReady();
     const limit = hasWasm ? LIMIT_WASM : LIMIT_JS;
     let use = rows, thinned = null;

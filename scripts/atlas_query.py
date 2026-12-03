@@ -70,6 +70,8 @@ class AtlasSource:
         clean = joined.split("?", 1)[0].lstrip("/")
         if self.is_local and self.local_root is not None:
             fp = (self.local_root / clean).resolve()
+            if not fp.is_relative_to(self.local_root):
+                raise ValueError(f"Path escapes local root: {rel_or_url}")
             if fp.exists() and fp.is_file():
                 if byte_range is None:
                     return fp.read_bytes()
@@ -96,9 +98,12 @@ def expand_indices(val: str | None) -> list[int]:
     s = re.sub(r"[\[\]\"'\s]", "", str(val))
     if not s:
         return []
+    MAX_POS = 200_000
+    MAX_SPAN = 50_000
+    MAX_TOTAL = 100_000
     out: list[int] = []
     for tok in re.split(r"[;,]", s):
-        if not tok:
+        if not tok or len(out) >= MAX_TOTAL:
             continue
         parts = tok.split("-")
         try:
@@ -106,9 +111,10 @@ def expand_indices(val: str | None) -> list[int]:
             b = int(parts[1]) if len(parts) > 1 else a
         except ValueError:
             continue
-        if b >= a and a >= 1:
-            out.extend(range(a, b + 1))
-        elif a >= 1:
+        if b >= a and a >= 1 and b <= MAX_POS and (b - a) <= MAX_SPAN:
+            rem = MAX_TOTAL - len(out)
+            out.extend(range(a, min(b + 1, a + rem)))
+        elif b < a and 1 <= a <= MAX_POS:
             out.append(a)
     return out
 

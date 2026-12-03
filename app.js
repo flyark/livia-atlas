@@ -23,11 +23,12 @@ const VTAX = { 'monkeypox virus': ['Monkeypox virus', 619591], 'variola virus': 
   'human herpesvirus 1': ['Human herpesvirus 1', 10299], 'human herpesvirus 2': ['Human herpesvirus 2', 10310], 'human herpesvirus 8 type p': ['Human herpesvirus 8 type P', 868565],
   'human cytomegalovirus': ['Human cytomegalovirus', 295027], 'varicella-zoster virus': ['Varicella-zoster virus', 10338], 'human papillomavirus type 16': ['Human papillomavirus type 16', 333760],
   'hepatitis b virus': ['Hepatitis B virus', 10407], 'zaire ebolavirus': ['Zaire ebolavirus', 128952] };
-const tierName = (f) => ({ 1: 'Very high', 5: 'High', 10: 'Moderate', 0: 'below cutoff' }[+f] || `${f}% FPR`);
+const tierName = (f) => ({ 1: 'Very high', 5: 'High', 10: 'Moderate', 0: 'Below cutoff' }[+f] || `${f}% FPR`);
+const tierPlus = (f) => (+f === 1 ? 'Very high' : `${tierName(f)}+`);
 const cutNote = (f) => `<i class="kc" tabindex="0" role="note" data-tip="iLIS ${tierName(f).toLowerCase()}-confidence cutoff (${f}% empirical FPR on the top-ranked of five heterodimer models predicted with AlphaFold-Multimer v2.3 weights; ColabFold --model-type alphafold2_multimer_v3), applied to each pair's best model; reference tier only for single-model AFDB, homodimers, and other predictors (see About)">iLIS ≥ ${CUT[f].toFixed(3)}</i>`;   // the cutoff under a "past … FPR" count, its scope on hover
 const BAND = { 1: '#6B21A8', 5: '#0C735C', 10: '#875F00', 0: '#A7B2BF' };   // LIVIA's band colors (js/livia-core.js ilisColor)
 const bandOf = (v) => (v >= CUT[1] ? 1 : v >= CUT[5] ? 5 : v >= CUT[10] ? 10 : 0);
-const bandLabel = { 1: 'Very high', 5: 'High', 10: 'Moderate', 0: 'below' };
+const bandLabel = { 1: 'Very high', 5: 'High', 10: 'Moderate', 0: 'Below cutoff' };
 // A band as a filled chip, for the pair page's tiles: there the 5% green sits beside the query's teal name, so the band is told by
 // shape (a filled chip) as well as by hue. White on the band colors is 5.7:1 or more; 'below' is ink on gray.
 const bandChip = (b) => `<em class="bchip b${b}">${bandLabel[b]}</em>`;
@@ -87,7 +88,7 @@ const avgRun = (cs, bm) => { const own = cs.filter((p) => p.run === bm.run); if 
   const by = new Map(); for (const p of cs) { if (!by.has(p.run)) by.set(p.run, []); by.get(p.run).push(p); }
   return [...by.values()].filter((g) => g.length > 1).sort((x, y) => Math.max(...y.map((p) => p.iLIS || 0)) - Math.max(...x.map((p) => p.iLIS || 0)))[0] || own; };
 const avgView = (cuts, v, n, digits, what) => (n >= 5 ? { txt: v.toFixed(digits), sty: bandSty(cuts, v), band: bandLabel[bandIn(cuts, v)], tip: `${what} of ${n} model${plS(n)}: ${bandLabel[bandIn(cuts, v)]} (average cutoffs ${cuts.join(' / ')})` }
-  : n >= 2 ? { txt: v.toFixed(digits), sty: 'color:#5F6771;font-style:italic', band: 'no band', tip: `${what} of ${n} model${plS(n)}; the average cutoffs were set on five-model runs, so no band` }
+  : n >= 2 ? { txt: v.toFixed(digits), sty: 'color:#5F6771;font-style:italic', band: 'no tier', tip: `${what} of ${n} model${plS(n)}; the average cutoffs were set on five-model runs, so no tier` }
   : { txt: '—', sty: 'color:#5F6771', band: '', tip: 'one model: no average' });
 const AUTO_N = 250;   // the network's auto partner count keeps the drawing near this many proteins
 const DATA = 'https://www.flyrnai.org/livia-atlas/', ARCHIVE = 'https://doi.org/10.5281/zenodo.22964479';   // the Atlas data files: the site reads each screen from its frozen versions/<name>/ folder, named in datasets.json
@@ -174,15 +175,19 @@ const mean = (a) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : 0);
 const el = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
 const app = $('#app');
 const TIP = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'gtip', hidden: true }));
+let _tipHtml = '', _tipW = 0, _tipH = 0;
 function showTip(html, x, y) {
-  TIP.innerHTML = html; TIP.hidden = false;
-  const w = TIP.offsetWidth, h = TIP.offsetHeight, m = 10;
+  if (html !== _tipHtml || TIP.hidden) {
+    TIP.innerHTML = html; TIP.hidden = false;
+    _tipHtml = html; _tipW = TIP.offsetWidth; _tipH = TIP.offsetHeight;
+  }
+  const w = _tipW, h = _tipH, m = 10;
   let left = x - w / 2, top = y - h - 14;
   if (top < m) top = y + 18;
   left = Math.max(m, Math.min(window.innerWidth - w - m, left));
-  TIP.style.left = left + 'px'; TIP.style.top = top + 'px';
+  TIP.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
 }
-const hideTip = () => { TIP.hidden = true; };
+const hideTip = () => { TIP.hidden = true; _tipHtml = ''; };
 // A note that explains itself (data-tip): its text in the site tooltip on mouse hover, keyboard focus and tap, so a phone reaches it
 // too. A second tap closes it, as does a tap elsewhere or a scroll; a tap on a note inside a sortable header shows the note and does not sort.
 { let open = null, lastType = 'mouse', downAt = 0, shownAt = 0; const tipOf = (e) => e.target.closest && e.target.closest('[data-tip]');
@@ -201,11 +206,11 @@ const hideTip = () => { TIP.hidden = true; };
 const tipQ = (t) => `<i class="qi" tabindex="0" role="note" aria-label="${esc(t)}" data-tip="${esc(t)}">?</i>`;
 // Export bars (the Atlas's .xbar and LIVIA's #…-export-bar) show ↓ SVG and ↓ PNG; width, height and font scale open from "Size", so a
 // page of figures does not repeat five inputs under each one. Added to every bar as it appears, whichever helper built it.
-{ const SEL = '.xbar, [id$="-export-bar"]';
+{ const SEL = '.xbar, [id$="-export-bar"]', SKIP = new Set(['TR', 'TD', 'TH', 'SPAN', 'A', 'LI', 'OPTION', 'PATH', 'LINE', 'CIRCLE', 'TEXT', 'G', 'RECT']);
   const fit = (bar) => { if (bar.querySelector(':scope > .xsz') || !bar.querySelector(':scope > input')) return;
     bar.appendChild(el('<button type="button" class="xsz" aria-expanded="false" title="width, height and font scale of the download">Size ▸</button>')); };
-  new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) { if (n.matches(SEL)) fit(n); n.querySelectorAll && n.querySelectorAll(SEL).forEach(fit); } })
-    .observe(document.body, { childList: true, subtree: true });
+  new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1 && !SKIP.has(n.tagName) && n.namespaceURI !== 'http://www.w3.org/2000/svg') { if (n.matches(SEL)) fit(n); n.querySelectorAll && n.querySelectorAll(SEL).forEach(fit); } })
+    .observe(app, { childList: true, subtree: true });
   document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('.xsz'); if (!b) return;
     const open = b.parentElement.classList.toggle('xopen'); b.setAttribute('aria-expanded', String(open)); b.textContent = open ? 'Size ▾' : 'Size ▸'; }); }
 const uniprotLink = (acc, label) => (acc ? `<a href="https://www.uniprot.org/uniprotkb/${esc(acc)}" target="_blank" rel="noopener">${label || 'UniProt ' + esc(acc)}</a>` : '');
@@ -286,7 +291,7 @@ function trackLoad(what, job, kind = 'read') {   // kind 'read': a data read, sh
   const id = ++LOADN; if (kind === 'read') LOADFAIL = ''; LOADS.set(id, { what, kind, t0: Date.now() }); if (!LOADT) LOADT = setInterval(paintLoads, 1000); paintLoads();
   return job.then((v) => { LOADS.delete(id); paintLoads(); return v; }, (e) => { LOADS.delete(id); if (kind === 'read') LOADFAIL = e.message; paintLoads(); throw e; });
 }
-async function rangeRead(url, range, ms = 45000, tries = 2) {   // → the bytes of one Range read, or null when the host did not answer 206
+async function rangeRead(url, range, ms = 25000, tries = 2) {   // → the bytes of one Range read, or null when the host did not answer 206
   for (let i = 1; ; i++) {
     const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
     try {
@@ -324,7 +329,7 @@ async function screenFile(ds, rel) {
   if (fb && url === z.url && isDown(url)) read = fromFb();
   else { const at = await offAt(ds, z.offsets, z.url, rel); if (!at) return null;
     read = !fb || url !== z.url ? rangeRead(url, rng(at))
-      : rangeRead(url, rng(at), 12000 + Math.round(at[1] / 100), 1).catch(() => null).then((v) => { if (v) return v; HOST_DOWN.set(hostOf(url), Date.now() + 600000); return fromFb(); }); }
+      : rangeRead(url, rng(at), Math.min(20000, 10000 + Math.round(at[1] / 200)), 1).catch(() => null).then((v) => { if (v) return v; HOST_DOWN.set(hostOf(url), Date.now() + 600000); return fromFb(); }); }
   const buf = await trackLoad('data', read);
   return buf ? new Response(buf) : null;
 }
@@ -349,7 +354,9 @@ async function speciesIndex(id) {   // the species index: one row per protein ov
   const reg = await regSpecies(id);
   if (!reg) throw new Error(`Unknown species “${id}”.`);
   const base = new URL(reg.base, location.href).href;
-  const [manifest, prot] = await Promise.all([speciesManifest(id), getJSON(base + (reg.index || 'proteins.json'))]);
+  const manP = speciesManifest(id);
+  const virP = manP.then((m) => (m && m.files && m.files.viruses ? getJSON(base + m.files.viruses) : null));
+  const [manifest, prot, V] = await Promise.all([manP, getJSON(base + (reg.index || 'proteins.json')), virP]);
   // index.json (build/compact_index.py) is proteins.json written smaller: acc 0 = the key, clen 0 = len, a last column en, and occ
   // tokens 'di' (the name is the key) or 'di.' (the name is en) beside 'di:name'. Undone here, so every row reads as proteins.json's.
   const cmp = prot.format === 'livia-atlas-index/1', c = Object.fromEntries(prot.columns.map((k, i) => [k, i])), ce = cmp ? prot.columns.length - 1 : -1;
@@ -368,8 +375,7 @@ async function speciesIndex(id) {   // the species index: one row per protein ov
     syn: (r.syn || '').toLowerCase().split(/\s+/).filter(Boolean), name: (r.name || '').toLowerCase() }));
   const dsIds = manifest.datasets.map((d) => d.id), regs = await Promise.all(dsIds.map(regDataset));
   let viruses = null;   // the viral species: which virus (taxon) each protein belongs to, for the virus pages and search
-  if (manifest.files && manifest.files.viruses) {
-    const V = await getJSON(base + manifest.files.viruses);
+  if (V) {
     const c = Object.fromEntries(V.columns.map((k, i) => [k, i])), both = (r, f) => (c[`hetero_pos${f}`] == null ? null : r[c[`hetero_pos${f}`]] + r[c[`homo_pos${f}`]]);
     viruses = V.viruses.map((r) => ({ taxid: r[c.taxid], name: r[c.name], n: r[c.proteins], het: r[c.hetero_pairs], hom: r[c.homo_pairs], hpos: r[c.hetero_pos10], mpos: r[c.homo_pos10],
       pos5: both(r, 5), pos1: both(r, 1), pwp: r[c.proteins_with_partner], members: r[c.rows],
@@ -378,7 +384,15 @@ async function speciesIndex(id) {   // the species index: one row per protein ov
     for (const v of viruses) for (const i of v.members) rows[i].virus = v;
   }
   return { id, reg, base, manifest, rows, byKey, byName, byGene, keys, viruses, dsIds, dsShort: manifest.datasets.map((d) => d.short),
-    dsColor: regs.map((r) => (r && r.color) || '#5B6B7F'), one: regs.every((r) => r && r.models === 1), edges: null, cache: new Map() };   // one: one model per pair, so best = average
+    dsColor: regs.map((r) => (r && r.color) || '#5B6B7F'), one: regs.every((r) => r && r.models === 1), edges: null, cache: new Map(),
+    _keyHashP: null, testedHdr: null, testedRowCache: new Map(), edgeShardCache: new Map() };   // one: one model per pair, so best = average
+}
+function spKeyHash(sp) {
+  if (!sp._keyHashP) {
+    sp._keyHashP = crypto.subtle.digest('SHA-1', new TextEncoder().encode(sp.rows.map((r) => r.key).join('\n')))
+      .then((dig) => [...new Uint8Array(dig)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 12));
+  }
+  return sp._keyHashP;
 }
 // Pairs reported in BioGRID among a species' proteins, from data/species/<sp>/biogrid.tsv on the site: row numbers of the
 // species index and the number of publications reporting a physical and a genetic interaction. The file names the index it
@@ -387,8 +401,7 @@ async function speciesIndex(id) {   // the species index: one row per protein ov
 async function parseReported(sp, t) {
   const head = t.slice(0, 600).split('\n'), idx = (head.find((l) => l.startsWith('# index ')) || '').split(' '), N = sp.rows.length;
   if (+idx[2] !== N) return null;
-  const dig = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(sp.rows.map((r) => r.key).join('\n')));
-  if ([...new Uint8Array(dig)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 12) !== idx[3]) return null;
+  if ((await spKeyHash(sp)) !== idx[3]) return null;
   const m = new Map(), gm = new Map(), rm = new Map();   // rm: the pair's publications, where the file carries them (per-protein shards)
   for (let p = 0; p < t.length;) { let e = t.indexOf('\n', p); if (e < 0) e = t.length;
     if (t[p] !== '#' && t[p] !== 'i') { const [a, b, ph, ge, pr, gr] = t.slice(p, e).split('\t'), k = +a * N + +b;
@@ -415,6 +428,19 @@ function reportedOf(sp, i) {
   if (!sp.knownShard.has(k)) sp.knownShard.set(k, (async () => { let t; try { t = await getText(store(`${sp.base}biogrid/${k}.tsv`)); } catch (e) { return reported(sp); } return parseReported(sp, t); })());
   return sp.knownShard.get(k);
 }
+async function reportedFor(sp, ids) {   // BioGRID for a small protein set via shards instead of the full multi-MB species file
+  const S = (sp.manifest.files || {}).biogridShards; if (!S) return reported(sp);
+  if (sp.known || !ids || ids.length > 60) return reported(sp);
+  if (!ids.length) return { release: '', _sharded: true, _covered: new Set(), pubs: () => 0, gen: () => 0, refs: () => null };
+  const ks = [...new Set(ids.map((i) => i % S))];
+  if (ks.length > 48) return reported(sp);
+  const loaded = await Promise.all(ks.map(async (k) => [k, await reportedOf(sp, k).catch(() => null)]));
+  const byK = new Map(loaded);
+  let release = ''; for (const [, v] of loaded) if (v && v.release) { release = v.release; break; }
+  if (!release) return null;
+  const pick = (a, b) => byK.get(a % S) || byK.get(b % S) || null;
+  return { release, _sharded: true, _covered: new Set(ids), pubs: (a, b) => { const K = pick(a, b); return K ? K.pubs(a, b) : 0; }, gen: (a, b) => { const K = pick(a, b); return K ? K.gen(a, b) : 0; }, refs: (a, b) => { const K = pick(a, b); return K ? K.refs(a, b) : null; } };
+}
 // Every pair folded in the species' screens (data/species/<sp>/tested.bin, built by tools/tested_index.py): whether a pair
 // was tested at all, below the cutoff or not. The file names the index it was built for (rows and key hash); a file for
 // another index is not used. → { has(a, b), P } or null (no file, or not this index)
@@ -423,27 +449,48 @@ function reportedOf(sp, i) {
 // paralog matrix and ortholog cells. The whole file when it is already loaded, when many proteins are asked, or when the
 // server answers a range with the whole file.
 // → Map 'i,j' → best iLIS (≈, NaN in a file without scores) or -1 when the pair was never folded; null when unreadable
-async function testedFor(sp, ij) {
+async function testedFor(sp, ij, onProg = null) {
   const out = new Map(), key = (a, b) => `${Math.min(a, b)},${Math.max(a, b)}`, f = (sp.manifest.files || {}).tested; if (!f) return null;
   const firsts = [...new Set(ij.map(([a, b]) => Math.min(a, b)))];   // three requests per first protein: past ~40, the one file is quicker
-  if (sp.testedP || firsts.length > 40) { const T = await tested(sp); if (!T) return null; for (const [a, b] of ij) out.set(key(a, b), T.has(a, b) ? T.score(a, b) : -1); return out; }
+  sp.testedRowCache = sp.testedRowCache || new Map();
+  const uncached = firsts.filter((i) => !sp.testedRowCache.has(i));
+  if (sp.testedP || uncached.length > 40) { const T = await tested(sp); if (!T) return null; for (const [a, b] of ij) out.set(key(a, b), T.has(a, b) ? T.score(a, b) : -1); if (onProg) onProg(ij.length, ij.length); return out; }
   // no-store: the browser would otherwise join stored pieces into a later read of the whole file, and when the host's ETag differs it returns only the pieces
   const url = sp.base + f, rng = async (s, n) => { const r = await fetch(url, { cache: 'no-store', headers: { Range: `bytes=${s}-${s + n - 1}` } }); if (r.status !== 206) throw new Error('no range'); return new DataView(await r.arrayBuffer()); };
   try {
-    const offs = new Map(firsts.filter((i) => i >= 0 && i < sp.rows.length).map((i) => { const p = rng(32 + 4 * i, 8); p.catch(() => {}); return [i, p]; }));   // each protein's offsets, alongside the header
-    const h = await rng(0, 32), td = new TextDecoder(), ver = td.decode(new Uint8Array(h.buffer, 0, 5)); if (ver !== 'LVTP1' && ver !== 'LVTP2') return null;
-    const N = h.getUint32(6, true), P = h.getUint32(10, true), sha = td.decode(new Uint8Array(h.buffer, 14, 12)); if (N !== sp.rows.length) return null;
-    const dig = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(sp.rows.map((r) => r.key).join('\n')));
-    if ([...new Uint8Array(dig)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 12) !== sha) return null;
-    const NB = 32 + 4 * (N + 1), SC = NB + 2 * P;
-    await Promise.all(firsts.map(async (i) => { if (!offs.has(i)) return;
-      const o = await offs.get(i), lo = o.getUint32(0, true), hi = o.getUint32(4, true);
-      const [nb, sc] = hi > lo ? await Promise.all([rng(NB + 2 * lo, 2 * (hi - lo)), ver === 'LVTP2' ? rng(SC + lo, hi - lo) : null]) : [null, null];
-      for (const [a, b] of ij.filter(([a, b]) => Math.min(a, b) === i)) { const j = Math.max(a, b); let x = -1;
-        if (nb) { let l = 0, r = hi - lo; while (l < r) { const m = (l + r) >> 1; if (nb.getUint16(2 * m, true) < j) l = m + 1; else r = m; } if (l < hi - lo && nb.getUint16(2 * l, true) === j) x = l; }
-        out.set(key(a, b), x < 0 ? -1 : sc ? sc.getUint8(x) / 255 : NaN); } }));
+    if (!sp.testedHdr) {
+      sp.testedHdr = (async () => {
+        const h = await rng(0, 32), td = new TextDecoder(), ver = td.decode(new Uint8Array(h.buffer, 0, 5)); if (ver !== 'LVTP1' && ver !== 'LVTP2') return null;
+        const N = h.getUint32(6, true), P = h.getUint32(10, true), sha = td.decode(new Uint8Array(h.buffer, 14, 12)); if (N !== sp.rows.length) return null;
+        if ((await spKeyHash(sp)) !== sha) return null;
+        const NB = 32 + 4 * (N + 1), SC = NB + 2 * P;
+        return { ver, N, P, NB, SC };
+      })().catch((e) => { sp.testedHdr = null; throw e; });
+    }
+    const offs = new Map(uncached.filter((i) => i >= 0 && i < sp.rows.length).map((i) => { const p = rng(32 + 4 * i, 8); p.catch(() => {}); return [i, p]; }));   // each uncached protein's offsets, alongside the header
+    const hdr = await sp.testedHdr; if (!hdr) return null;
+    const { ver, NB, SC } = hdr;
+    let donePairs = 0;
+    const byFirst = new Map(); for (const pair of ij) { const i = Math.min(pair[0], pair[1]); (byFirst.get(i) || byFirst.set(i, []).get(i)).push(pair); }
+    await Promise.all(firsts.map(async (i) => {
+      if (i < 0 || i >= sp.rows.length) return;
+      if (!sp.testedRowCache.has(i)) {
+        const rowP = (async () => {
+          const o = await offs.get(i), lo = o.getUint32(0, true), hi = o.getUint32(4, true);
+          const [nb, sc] = hi > lo ? await Promise.all([rng(NB + 2 * lo, 2 * (hi - lo)), ver === 'LVTP2' ? rng(SC + lo, hi - lo) : null]) : [null, null];
+          return { n: hi - lo, nb, sc };
+        })().catch((e) => { sp.testedRowCache.delete(i); throw e; });
+        sp.testedRowCache.set(i, rowP);
+        if (sp.testedRowCache.size > 400) sp.testedRowCache.delete(sp.testedRowCache.keys().next().value);
+      }
+      const { n, nb, sc } = await sp.testedRowCache.get(i);
+      const list = byFirst.get(i) || [];
+      for (const [a, b] of list) { const j = Math.max(a, b); let x = -1;
+        if (nb) { let l = 0, r = n; while (l < r) { const m = (l + r) >> 1; if (nb.getUint16(2 * m, true) < j) l = m + 1; else r = m; } if (l < n && nb.getUint16(2 * l, true) === j) x = l; }
+        out.set(key(a, b), x < 0 ? -1 : sc ? sc.getUint8(x) / 255 : NaN); }
+      donePairs += list.length; if (onProg) onProg(donePairs, ij.length); }));
     return out;
-  } catch (e) { const T = await tested(sp); if (!T) return null; for (const [a, b] of ij) out.set(key(a, b), T.has(a, b) ? T.score(a, b) : -1); return out; }
+  } catch (e) { const T = await tested(sp); if (!T) return null; for (const [a, b] of ij) out.set(key(a, b), T.has(a, b) ? T.score(a, b) : -1); if (onProg) onProg(ij.length, ij.length); return out; }
 }
 // A few pairs' scores past the cutoff, from the species pair file's shards (edges_shards.py: 256 files by the pair's smaller
 // row, ~5 kB each gzipped for human) instead of the whole file (1.35 MB): the Pairs search. The whole file when it is already
@@ -455,16 +502,26 @@ async function edgesFor(sp, ij) {
     for (const [a, b] of ij) { const x = (E.adj.get(a) || new Map()).get(b); if (x) out.set(key(a, b), { best: x.best, iptm: x.iptm, src: x.src }); }
     return out; };
   if (!S || (sp.edgesBy && sp.edgesBy.has('')) || ks.size > 75) return whole();
-  const want = new Set(ij.map(([a, b]) => key(a, b)));
+  sp.edgeShardCache = sp.edgeShardCache || new Map();
+  const loadShard = (k) => {
+    if (!sp.edgeShardCache.has(k)) {
+      const p = (async () => {
+        const text = await getText(store(`${sp.base}edges/${k}.grp`)), L = text.split('\n');
+        if (!L[0].startsWith('livia-edges/1')) throw new Error('The pair file has an unknown layout.');
+        const m = new Map(); let i = -1, j = 0;
+        for (let n = 1; n < L.length; n++) { const l = L[n]; if (!l) continue;
+          if (l.charCodeAt(0) === 35) { i += +l.slice(1); j = i; continue; }
+          const t = l.split('\t'); j += +t[0]; m.set(key(i, j), { best: +t[1] / 1000, iptm: t[2] === '' ? NaN : +t[2] / 100, src: +t[3] }); }
+        return m;
+      })().catch((e) => { sp.edgeShardCache.delete(k); throw e; });
+      sp.edgeShardCache.set(k, p);
+      if (sp.edgeShardCache.size > 96) sp.edgeShardCache.delete(sp.edgeShardCache.keys().next().value);
+    }
+    return sp.edgeShardCache.get(k);
+  };
   try {
-  await Promise.all([...ks].map(async (k) => {
-    const text = await getText(store(`${sp.base}edges/${k}.grp`)), L = text.split('\n');
-    if (!L[0].startsWith('livia-edges/1')) throw new Error('The pair file has an unknown layout.');
-    let i = -1, j = 0;
-    for (let n = 1; n < L.length; n++) { const l = L[n]; if (!l) continue;
-      if (l.charCodeAt(0) === 35) { i += +l.slice(1); j = i; continue; }
-      const t = l.split('\t'); j += +t[0]; const kk = key(i, j);
-      if (want.has(kk)) out.set(kk, { best: +t[1] / 1000, iptm: t[2] === '' ? NaN : +t[2] / 100, src: +t[3] }); } }));
+    const shards = new Map(await Promise.all([...ks].map(async (k) => [k, await loadShard(k)])));
+    for (const [a, b] of ij) { const kk = key(a, b), m = shards.get(Math.min(a, b) % S), v = m && m.get(kk); if (v) out.set(kk, v); }
   } catch (e) { out.clear(); return whole(); }   // a shard did not load: the whole file
   return out;
 }
@@ -481,8 +538,7 @@ function tested(sp) {
     const ver = td.decode(new Uint8Array(buf, 0, 5)); if (ver !== 'LVTP1' && ver !== 'LVTP2') return null;   // LVTP2 adds each pair's best iLIS
     const N = dv.getUint32(6, true), P = dv.getUint32(10, true), sha = td.decode(new Uint8Array(buf, 14, 12));
     if (N !== sp.rows.length) return null;
-    const dig = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(sp.rows.map((r) => r.key).join('\n')));
-    if ([...new Uint8Array(dig)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 12) !== sha) return null;
+    if ((await spKeyHash(sp)) !== sha) return null;
     const off = new Uint32Array(buf, 32, N + 1), nb = new Uint16Array(buf, 32 + 4 * (N + 1), P), sc = ver === 'LVTP2' ? new Uint8Array(buf, 32 + 4 * (N + 1) + 2 * P, P) : null;
     const find = (a, b) => { const i = Math.min(a, b), j = Math.max(a, b); if (!(i >= 0 && j < N)) return -1; let lo = off[i], hi = off[i + 1];
       while (lo < hi) { const m = (lo + hi) >> 1; if (nb[m] < j) lo = m + 1; else hi = m; } return lo < off[i + 1] && nb[lo] === j ? lo : -1; };
@@ -495,8 +551,7 @@ function tested(sp) {
 function paralogs(sp) {
   const f = (sp.manifest.files || {}).paralogs; if (!f) return Promise.resolve(null);
   if (!sp.paraP) sp.paraP = (async () => { const J = await getJSON(sp.base + f);
-    const dig = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(sp.rows.map((r) => r.key).join('\n')));
-    if ([...new Uint8Array(dig)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 12) !== J.index) return null;
+    if ((await spKeyHash(sp)) !== J.index) return null;
     const m = new Map(); J.families.forEach((fam, n) => fam.forEach((i) => m.set(i, n)));
     return { of: (i) => (m.has(i) ? 'f' + m.get(i) : 'r' + i), note: J.identity, n: J.families.length }; })().catch(() => null);
   return sp.paraP;
@@ -601,14 +656,21 @@ function bundleRaw(ds, name) {   // one screen's cLIP bundle for one protein: li
   const rel = bundleRel(ds, name);
   if (!ds.raw.has(rel)) {
     const job = (async () => {
-      const res = await screenFile(ds, rel);
+      const [res, JSZ] = await Promise.all([screenFile(ds, rel), jszip()]);
       if (!res) throw new Error(`No interaction data for ${name}.`);
-      const bytes = await res.arrayBuffer(), zip = await (await jszip()).loadAsync(bytes), files = Object.keys(zip.files);
+      const bytes = await res.arrayBuffer(), zip = await JSZ.loadAsync(bytes), files = Object.keys(zip.files);
       const csvName = files.find((f) => /\.csv$/i.test(f) && !/identity[_-]?map/i.test(f)), faName = files.find((f) => /\.(fa|fasta)$/i.test(f));
       const conName = files.find((f) => /(^|\/)constructs\.tsv$/.test(f));
-      return { rel, bytes, csvName, faName, ...(await csvRows(zip, csvName)),
-        seqs: parseFasta(faName ? await zip.file(faName).async('string') : ''), cons: conName ? parseCons(await zip.file(conName).async('string'), parseFasta(faName ? await zip.file(faName).async('string') : '')) : null,
-        isoforms: files.includes('isoforms.json') ? JSON.parse(await zip.file('isoforms.json').async('string')) : null };   // v1.2: its other isoforms are files of their own
+      const [rowsObj, faText, conText, isoText] = await Promise.all([
+        csvRows(zip, csvName),
+        faName ? zip.file(faName).async('string') : '',
+        conName ? zip.file(conName).async('string') : '',
+        files.includes('isoforms.json') ? zip.file('isoforms.json').async('string') : ''
+      ]);
+      const seqs = parseFasta(faText);
+      return { rel, bytes, csvName, faName, ...rowsObj,
+        seqs, cons: conText ? parseCons(conText, new Map(seqs)) : null,
+        isoforms: isoText ? JSON.parse(isoText) : null };   // v1.2: its other isoforms are files of their own
     })().then((raw) => {   // a FASTA that also holds partners' folded sequences (fly 0.1.6): the query's stay in seqs, a partner's go to its construct
       if (raw.cons) for (const [nm, q] of [...raw.seqs]) { const c = raw.cons.get(nm); if (c && !c.seq) c.seq = q; if (nm !== name && (!c || c.key !== name)) raw.seqs.delete(nm); }   // every construct keeps its own folded sequence (another screen can file an isoform under the same gene key)
       return raw; });
@@ -635,7 +697,7 @@ function merged(sp, P, scope = '', whole = false) {   // scope: one screen of th
   if (!sp.cache.has(ck)) {
     const job = (async () => {
       const errs = [], parts = (await Promise.all(P.occ.filter((o) => onlyDi < 0 || o.di === onlyDi).map(async (o) => {   // a screen that cannot be reached is left out
-        try { const ds = await dataset(sp.dsIds[o.di]); return { di: o.di, name: o.name, ds, raw: await bundleRaw(ds, o.name), TS: await setsOf(ds) }; } catch (e) { errs.push(e); return null; }
+        try { const ds = await dataset(sp.dsIds[o.di]); const [raw, TS] = await Promise.all([bundleRaw(ds, o.name), setsOf(ds)]); return { di: o.di, name: o.name, ds, raw, TS }; } catch (e) { errs.push(e); return null; }
       }))).filter(Boolean);
       if (!parts.length) throw (errs.find((e) => e.timeout) || new Error(`No interaction data for ${P.gene}.`));
       const split = parts.find((x) => x.raw.isoforms) || null;   // atlas v1.2: this gene's other isoforms are files of their own
@@ -1014,20 +1076,74 @@ async function predLocate(ar, name, extSig) {   // { sp, off, len, rd } of the p
   }
   return first == null ? null : { sp, off: first, len: end - first, rd };
 }
-function tarMembers(buf) {   // ustar members of one stretch: GNU long names (././@LongLink, type L) carry the next member's name
-  const out = [], td = new TextDecoder(); let long = '';
-  for (let o = 0; o + 512 <= buf.length;) {
-    const h = buf.subarray(o, o + 512); if (!h[0]) break;
-    const size = parseInt(td.decode(h.subarray(124, 136)).replace(/\0/g, '').trim() || '0', 8), type = String.fromCharCode(h[156]), body = buf.subarray(o + 512, o + 512 + size);
-    if (type === 'L') long = td.decode(body).replace(/\0+$/, '');
-    else { if (type === '0' || type === '\0') out.push({ name: (long || td.decode(h.subarray(0, 100)).replace(/\0+$/, '')).split('/').pop(), data: body }); long = ''; }
-    o += 512 + Math.ceil(size / 512) * 512; }
+const MAX_DECOMP_BYTES = 128 * 1024 * 1024;
+async function readStreamBounded(stream, maxBytes = MAX_DECOMP_BYTES) {
+  const rd = stream.getReader(), chunks = []; let total = 0;
+  try {
+    for (;;) {
+      const { value, done } = await rd.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) { await rd.cancel(); throw new Error('Archive entry exceeds safe size limit.'); }
+      chunks.push(value);
+    }
+  } finally { rd.releaseLock(); }
+  const out = new Uint8Array(total); let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.byteLength; }
   return out;
 }
-let XZP = null;
-const xzLib = () => XZP || (XZP = new Promise((res, rej) => { if (window['xz-decompress']) return res(window['xz-decompress']);
-  const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/xz-decompress@0.2.3/dist/package/xz-decompress.min.js';
-  s.onload = () => res(window['xz-decompress']); s.onerror = () => { XZP = null; rej(new Error('the xz decoder did not load')); }; document.head.appendChild(s); }));
+function tarMembers(buf) {   // ustar members of one stretch: GNU long names (././@LongLink, type L) carry the next member's name
+  const out = [], td = new TextDecoder(); let long = '', count = 0;
+  for (let o = 0; o + 512 <= buf.length;) {
+    const h = buf.subarray(o, o + 512); if (!h[0]) break;
+    const rawSz = td.decode(h.subarray(124, 136)).replace(/\0/g, '').trim();
+    if (rawSz && !/^[0-7]+$/.test(rawSz)) break;
+    const size = rawSz ? parseInt(rawSz, 8) : 0;
+    if (!Number.isSafeInteger(size) || size < 0 || o + 512 + size > buf.length) break;
+    const type = String.fromCharCode(h[156]), body = buf.subarray(o + 512, o + 512 + size);
+    if (type === 'L') long = td.decode(body).replace(/\0+$/, '');
+    else { if (type === '0' || type === '\0') { out.push({ name: (long || td.decode(h.subarray(0, 100)).replace(/\0+$/, '')).split('/').pop(), data: body }); if (++count >= 2000) break; } long = ''; }
+    const step = 512 + Math.ceil(size / 512) * 512;
+    if (step < 512) break;
+    o += step; }
+  return out;
+}
+const EXT_SCRIPTS = new Map();
+function loadExtScript(urls, { integrity = '', global = '', errMsg = 'A required library did not load.', timeoutMs = 15000 } = {}) {
+  if (global && window[global]) return Promise.resolve(window[global]);
+  const key = urls[0];
+  if (!EXT_SCRIPTS.has(key)) {
+    const p = (async () => {
+      for (const url of urls) {
+        try {
+          await new Promise((res, rej) => {
+            const s = document.createElement('script');
+            s.src = url;
+            if (integrity && /^https?:\/\//.test(url)) { s.integrity = integrity; s.crossOrigin = 'anonymous'; }
+            const tid = setTimeout(() => { s.remove(); rej(new Error('timeout')); }, timeoutMs);
+            s.onload = () => { clearTimeout(tid); res(); };
+            s.onerror = () => { clearTimeout(tid); s.remove(); rej(new Error('load')); };
+            document.head.appendChild(s);
+          });
+          if (!global || window[global]) return global ? window[global] : true;
+        } catch (_e) { /* try fallback CDN */ }
+      }
+      EXT_SCRIPTS.delete(key);
+      throw new Error(errMsg);
+    })();
+    EXT_SCRIPTS.set(key, p);
+  }
+  return EXT_SCRIPTS.get(key);
+}
+const ensureD3 = () => loadExtScript(
+  ['https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js', 'https://unpkg.com/d3@7.9.0/dist/d3.min.js'],
+  { integrity: 'sha384-CjloA8y00+1SDAUkjs099PVfnY2KmDC2BZnws9kh8D/lX1s46w6EPhpXdqMfjK6i', global: 'd3', errMsg: 'D3 did not load.' }
+);
+const ensureAlign = () => loadExtScript(['align.js?v=20261002a'], { global: 'ALIGN', errMsg: 'Sequence aligner did not load.' });
+const xzLib = () => loadExtScript(
+  ['https://cdn.jsdelivr.net/npm/xz-decompress@0.2.3/dist/package/xz-decompress.min.js', 'https://unpkg.com/xz-decompress@0.2.3/dist/package/xz-decompress.min.js'],
+  { integrity: 'sha384-ccyeFLrDHmVAeuO+vLf7OJ5oOSIDDkEA6uRyFSxnxR4mkGlyB0Gozj7Co3coiUHn', global: 'xz-decompress', errMsg: 'the xz decoder did not load' }
+);
 const PRED_CACHE = new Map();
 function watchPopupClose(w, ac) {
   const tid = setInterval(() => { if (w.closed) { clearInterval(tid); ac.abort(new DOMException('tab closed', 'AbortError')); } }, 300);
@@ -1059,10 +1175,10 @@ async function openPredictome(ar, name, link) {   // one pair's three models and
       if (ac.signal.aborted) return;
       tab.status(`Unpacking ${nice}…`, false, 95);
       const { XzReadableStream } = await xzP;
-      const members = tarMembers(buf).filter((m) => /\.(json|pdb)\.xz$/.test(m.name));
+      const members = tarMembers(buf).filter((m) => /\.(json|pdb)\.xz$/.test(m.name)).slice(0, 32);
       const unpacked = await Promise.all(members.map(async (m) => [
         m.name.replace(/\.xz$/, ''),
-        new Uint8Array(await new Response(new XzReadableStream(new Blob([m.data]).stream())).arrayBuffer())
+        await readStreamBounded(new XzReadableStream(new Blob([m.data]).stream()), 64 * 1024 * 1024)
       ]));
       files = Object.fromEntries(unpacked);
       if (!Object.keys(files).some((k) => k.endsWith('.pdb'))) throw new Error('no model in the stretch read');
@@ -1179,7 +1295,9 @@ async function openFromArchive(model, ad0, link) {
     const { decompress } = await zstdP;
     if (ac.signal.aborted) { link.textContent = origTxt; return; }
     tab.status(`Unpacking ${model}…`, false, 99);
+    if (cif.byteLength > 64 * 1024 * 1024 || pae.byteLength > 64 * 1024 * 1024) throw new Error('Archive member exceeds safe compressed size limit.');
     const cifRaw = decompress(cif), paeRaw = decompress(pae);
+    if (cifRaw.byteLength > MAX_DECOMP_BYTES || paeRaw.byteLength > MAX_DECOMP_BYTES) throw new Error('Decompressed model exceeds safe size limit.');
     const labelName = `${model}_${ad.hd ? 'homodimer' : ad.tar ? 'afdb' : 'viral'}`;
     await tab.waitReady(3000);
     if (ac.signal.aborted) { link.textContent = origTxt; return; }
@@ -1224,7 +1342,7 @@ function homoRows(spId, part) {   // part: one shard's suffix (a protein page), 
     : fetch(H.base + f.file).then(async (res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const b = new Uint8Array(await res.arrayBuffer());   // gzip bytes, or text when something on the way already unpacked them
-      const text = b[0] === 0x1f && b[1] === 0x8b ? await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).text() : new TextDecoder().decode(b);
+      const text = b[0] === 0x1f && b[1] === 0x8b ? new TextDecoder().decode(await readStreamBounded(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip')), MAX_DECOMP_BYTES)) : new TextDecoder().decode(b);
       const rows = parseCSV(text), hdr = rows.shift() || [], ix = Object.fromEntries(hdr.map((k2, i) => [k2, i]));
       return rows.filter((r) => r.length > 1).map((r) => Object.fromEntries(HOMO_COLS.filter((c) => ix[c] != null).map((c) => [c, r[ix[c]]])));
     })).catch(() => { HOMO.delete(k); return []; }));
@@ -1317,9 +1435,9 @@ async function viewHomoDataset() {
     <h1>${esc(H.title)}</h1>
     <p class="muted">Each protein paired with itself, from the AlphaFold Database homodimer release (${src}), one model per protein, rescored with lis.py. Homodimers are evaluated with heterodimer AlphaFold-Multimer v2.3 reference cutoffs (iLIS ${CUT[10]} / ${CUT[5]} / ${CUT[1]}, not separately calibrated on homodimers; C2 symmetry and coiled-coils increase call rates). Every target entry of the release is scored${H.unscored ? `, except ${fmtInt(H.unscored.n)} (${esc(H.unscored.note)}; listed in ${esc(H.unscored.file)} beside the files)` : ''}. Models ${esc(H.license || 'CC BY 4.0')}; cite the release (${src}) and LIVIA.</p>
     ${H.models ? `<p class="pname" style="margin:-4px 0 12px">Run settings: ${runSettings(H)}${H.runNote ? ` <span class="muted">· ${esc(H.runNote)}</span>` : ''}</p>` : ''}
-    <div class="kpis"><div class="kpi"><b>${fmtInt(tot)}</b><span>entries</span></div><div class="kpi"><b>${fmtInt(on)}</b><span>on a protein page</span></div><div class="kpi"><b>${fmtInt(sps.length)}</b><span>species</span></div></div>
+    <div class="kpis" style="margin-bottom:18px"><div class="kpi"><b>${fmtInt(tot)}</b><span>entries</span></div><div class="kpi"><b>${fmtInt(on)}</b><span>on a protein page</span></div><div class="kpi"><b>${fmtInt(sps.length)}</b><span>species</span></div></div>
     <div class="card"><div class="card-head"><div><h2>Species</h2><div class="muted">each list holds every entry, those without a protein page too</div></div></div>
-      <div class="tbl-wrap"><table class="sets"><thead><tr><th>Species</th><th class="n">Entries</th><th class="n">On a protein page</th><th>List</th></tr></thead><tbody>
+      <div class="tbl-wrap"><table class="sets homo-sp"><thead><tr><th>Species</th><th class="n">Entries</th><th class="n">On a protein page</th><th>List</th></tr></thead><tbody>
       ${sps.map((x) => `<tr><td>${x.sp ? `<a href="#/${x.id}">${spName(x.sp.name)}</a>` : esc(x.id)}</td><td class="n">${fmtInt(x.f.entries)}</td><td class="n">${fmtInt(x.f.onPages || 0)}</td>
         <td><a href="#/homodimers/${x.id}">all ${fmtInt(x.f.entries)} →</a></td></tr>`).join('')}</tbody></table></div>
       </div>
@@ -1361,10 +1479,10 @@ async function viewHomoList(spId, q) {
     $('#hl-note').textContent = rest === 'loading' ? `Loading the other ${fmtInt(total - L.length)} entries…` : rest === 'failed' ? `${fmtInt(V.length)} shown; the other ${fmtInt(total - L.length)} entries could not be read (reload the page to try again)`
       : rest === 'done' ? `${fmtInt(V.length)} of ${fmtInt(L.length)} entries · ${fmtInt(L.filter((x) => x.page).length)} on a protein page` : `${fmtInt(V.length)} of the ${fmtInt(L.length)} Moderate+ entries · ${fmtInt(total)} in all`;
     const sc = (k, x) => vmfmt(k, N(x.e[k])), scb = (k, x) => (FPR[k] && Number.isFinite(N(x.e[k])) ? ` style="${bandSty(FPR[k], N(x.e[k]))}"` : '');   // each score in the color of the band it passes, as for pairs of two proteins
-    $('#hl').innerHTML = `<thead><tr>${COL.map(([c, l]) => `<th data-c="${c}"${['gene', 'acc', 's'].includes(c) ? '' : ' class="n"'}${c === 's' ? '' : ' style="cursor:pointer"'}>${l}${T.sort === c ? (T.asc ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>`
+    $('#hl').innerHTML = `<thead><tr>${COL.map(([c, l]) => `<th data-c="${c}" class="${c === 's' ? 'c' : ['gene', 'acc'].includes(c) ? '' : 'n'}${c === 'cLIR' ? ' sep-r' : ''}${T.sort === c ? ' sorted' + (T.asc ? ' asc' : '') : ''}">${l}</th>`).join('')}</tr></thead><tbody>`
       + V.slice(T.page * per, (T.page + 1) * per).map((x) => { const i = L.indexOf(x), op = T.open.has(i);
         const name = x.page ? `<a href="#/${sp.id}/${encodeURIComponent(x.page.key)}" title="its protein page, with its Homodimer card">${esc(x.gene)}</a>` : `<button class="linkish hl-x" data-i="${i}" aria-expanded="${op}" title="no protein page for this entry: show its residues and scores here">${op ? '▾' : '▸'} ${esc(x.gene)}</button>${x.gpage ? ` <a class="muted" style="font-size:12px" href="#/${sp.id}/${encodeURIComponent(x.gpage.key)}" title="the gene's page, from another UniProt entry">gene page</a>` : ''}`;
-        return `<tr data-i="${i}"><td class="g">${name}</td><td class="mono">${esc(x.e.uniprot_A)}${x.iso ? ' <span class="flag">isoform</span>' : ''}</td><td class="n">${fmtInt(N(x.e.len_i))}</td><td class="n"${scb('iLIS', x)}>${sc('iLIS', x)}</td><td class="n"${scb('ipSAE', x)}>${sc('ipSAE', x)}</td><td class="n"${scb('ipTM', x)}>${sc('ipTM', x)}</td><td class="n"${scb('pDockQ2', x)}>${sc('pDockQ2', x)}</td><td class="n">${fmtInt(N(x.e.LIR_i) || 0)}</td><td class="n">${fmtInt(N(x.e.cLIR_i) || 0)}</td><td><a href="#" class="arch" data-i="${i}" title="${esc(x.e.entry)} in LIVIA, read from the release archive at EBI">LIVIA ↗</a></td></tr>`
+        return `<tr data-i="${i}"><td class="g">${name}</td><td class="num">${esc(x.e.uniprot_A)}${x.iso ? ' <span class="flag">isoform</span>' : ''}</td><td class="n">${fmtInt(N(x.e.len_i))}</td><td class="n"${scb('iLIS', x)}>${sc('iLIS', x)}</td><td class="n"${scb('ipSAE', x)}>${sc('ipSAE', x)}</td><td class="n"${scb('ipTM', x)}>${sc('ipTM', x)}</td><td class="n"${scb('pDockQ2', x)}>${sc('pDockQ2', x)}</td><td class="n">${fmtInt(N(x.e.LIR_i) || 0)}</td><td class="n sep-r">${fmtInt(N(x.e.cLIR_i) || 0)}</td><td class="c"><a href="#" class="arch" data-i="${i}" title="${esc(x.e.entry)} in LIVIA, read from the release archive at EBI">LIVIA ↗</a></td></tr>`
           + (op ? `<tr class="hl-open"><td colspan="${COL.length}"><p class="hd-line"><b>${esc(x.e.entry)}</b> · ${esc(x.e.uniprot_A)} · ${fmtInt(N(x.e.len_i))} aa per copy${Number.isFinite(N(x.e.pLDDT)) ? ` · pLDDT ${N(x.e.pLDDT).toFixed(1)}` : ''} · iLISA ${sc('iLISA', x)} · actifpTM* ${sc('actifpTM', x)}</p>${homoTrack(x.e)}<p class="muted" style="font-size:12.5px;margin:4px 0 0">${x.gpage ? `No protein page for this UniProt entry: the Atlas's screens folded another entry of ${esc(x.gene)} (${esc(x.gpage.acc || x.gpage.key)}), <a href="#/${sp.id}/${encodeURIComponent(x.gpage.key)}">its page →</a>; residue numbers here are this entry's own.` : 'No protein page: this protein is not in the Atlas\'s interaction screens for this species.'} The track shows the first copy, numbered from its first residue.</p></td></tr>` : ''); }).join('') + '</tbody>';
     $('#hl-pager').innerHTML = pages > 1 ? `<button class="btn" id="hl-prev" ${T.page ? '' : 'disabled'}>Previous</button><span>Page ${T.page + 1} of ${pages}</span><button class="btn" id="hl-next" ${T.page < pages - 1 ? '' : 'disabled'}>Next</button>` : '';
     if (pages > 1) { $('#hl-prev').onclick = () => { T.page--; draw(); }; $('#hl-next').onclick = () => { T.page++; draw(); }; }
@@ -1461,7 +1579,7 @@ async function assemble(sp, P, parts, scope, onlyDi, setId) {
           p.sp = pairKey(part.raw.seqs, qi ? a : b, qi ? b : a, p.qLen, p.pLen, C);
           preds.push(p);
         }
-        part.raw.rows = null;   // read: the predictions keep what they need (and the rows past the cutoff, below)
+        if (part.raw.rows && part.raw.rows.length > 3000) part.raw.rows = null;   // free huge hub tables; keep normal bundles cached across scope switches
       }
       // Construct kinds (author, 2026-10-04): phosphosite windows, mutants, tag/linker variants and engineered constructs count
       // nowhere gene-level (partners, tiles, binding sites, networks); they stay for the pair page's constructs view.
@@ -1635,6 +1753,21 @@ function liviaScript(path) {
   return LIVIA_JS.get(path);
 }
 const liviaReady = () => Promise.all([liviaScript('js/clip-resolver.js'), liviaScript('js/livia-viewer.js')]);
+const safeJsonForScript = (v) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+function buildSafeMolstarPage(structData, fmt, comps, extraHead = '') {
+  const safeFmt = (fmt === 'pdb' || fmt === 'bcif') ? fmt : 'mmcif';
+  let page = buildMolstarPage(structData, safeFmt, comps, LIVIA);
+  // Defense in depth: neutralize unescaped JSON or script breakouts even if an older viewer script is cached
+  const rawJson = JSON.stringify(structData), safeJson = safeJsonForScript(structData);
+  if (rawJson !== safeJson && page.includes(rawJson)) page = page.split(rawJson).join(safeJson);
+  const sOpen = page.indexOf('<script>'), sClose = page.lastIndexOf('</script>');
+  if (sOpen >= 0 && sClose > sOpen) {
+    const body = page.slice(sOpen + 8, sClose).replace(/<\/script/gi, '\\u003c/script').replace(/<!--/g, '\\u003c!--');
+    page = page.slice(0, sOpen + 8) + body + page.slice(sClose);
+  }
+  if (extraHead) page = page.replace('</head>', `${extraHead}</head>`);
+  return page;
+}
 const exportsReady = () => liviaScript('js/canvas2svg.js').then(() => liviaScript('js/livia-maps.js'));
 // Domains → [{start, end, name, src}] on the UniProt sequence: Pfam for every protein, so orthologs carry the same names. The
 // site's tables (data/dom/<last two characters of the accession>.json and names/<Pfam number % 128>.json, built from the Pfam release by
@@ -1652,10 +1785,12 @@ const domTable = (acc) => { if (!DOMS.has(acc)) DOMS.set(acc, domShard(acc.slice
   return { crc: h[0], doms }; })); return DOMS.get(acc); };
 const domLive = (acc) => { if (!DOML.has(acc)) DOML.set(acc, liviaReady().then(async () => { const pf = await CLIPResolver.fetchPfam(acc); if (pf.length) return pf.map((d) => ({ ...d, src: 'Pfam' }));
   return (await CLIPResolver.fetchDomains(acc)).map((d) => ({ ...d, src: 'UniProt' })); }).catch(() => [])); return DOML.get(acc); };
+const _CRC64_POLY = 0xd800000000000000n;
+const _CRC64_TBL = Array.from({ length: 256 }, (_, i) => { let c = BigInt(i); for (let j = 0; j < 8; j++) c = (c & 1n) ? (c >> 1n) ^ _CRC64_POLY : (c >> 1n); return c; });
+function seqCrc64(s) { let c = 0n; for (let i = 0; i < s.length; i++) c = _CRC64_TBL[Number((c ^ BigInt(s.charCodeAt(i))) & 0xffn)] ^ (c >> 8n); return c.toString(16).toUpperCase().padStart(16, '0'); }
 async function domainsOf(acc, seq) { if (!seq) return [];   // no sequence to place them on (AFDB and UniProt did not answer): none drawn rather than unchecked ones
   const t = await domTable(acc); if (!t) return domLive(acc);
-  try { await liviaReady(); } catch (e) { return t.doms; }   // no checksum without LIVIA's resolver: the table stands
-  return CLIPResolver.crc64(seq).slice(0, 8) === t.crc ? t.doms : domLive(acc); }
+  return seqCrc64(seq).slice(0, 8) === t.crc ? t.doms : domLive(acc); }
 const AFDB = new Map();   // accession → Promise<{cifUrl, seq, amUrl} | null>
 function afdbEntry(acc) {
   if (!AFDB.has(acc)) AFDB.set(acc, fetch(`https://alphafold.ebi.ac.uk/api/prediction/${encodeURIComponent(acc)}`).then((r) => {
@@ -1985,34 +2120,52 @@ document.addEventListener('keydown', (e) => {
   target.dispatchEvent(new Event('focus'));
 });
 
+let _sgSeq = 0;
 function mountSearch(host, { big = false, spId = null, autofocus = false, only = null, set = '' } = {}) {   // spId null: every species; only: a set's keys
+  const lbId = `sg-lb-${++_sgSeq}`;
   host.innerHTML = `<div class="search ${big ? 'big' : ''}">
-      <svg class="glass" width="${big ? 20 : 17}" height="${big ? 20 : 17}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
-      <input type="search" placeholder="${big ? (spId ? (spId === 'virus' ? 'Virus, protein name or accession' : 'Gene, pair (A B), accession or protein name') : 'Gene, protein pair (A B), UniProt accession, FlyBase ID or virus') : 'Search a protein, pair (A B) or virus'}" aria-label="Search proteins" autocomplete="off" spellcheck="false">
+      <svg class="glass" width="${big ? 20 : 17}" height="${big ? 20 : 17}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+      <input type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${lbId}" placeholder="${big ? (spId ? (spId === 'virus' ? 'Virus, protein name or accession' : 'Gene, pair (A B), accession or protein name') : 'Gene, protein pair (A B), UniProt accession, FlyBase ID or virus') : 'Search a protein, pair (A B) or virus'}" aria-label="Search proteins" autocomplete="off" spellcheck="false">
       ${only ? '' : '<kbd class="search-kbd" aria-hidden="true" title="Press / or Ctrl+K to search">/</kbd>'}
-      <div class="suggest" hidden></div></div>`;
+      <div class="suggest" id="${lbId}" role="listbox" aria-label="Search suggestions" hidden></div></div>`;
   const wrap = $('.search', host), input = $('input', host), box = $('.suggest', host);
   let items = [], on = -1, timer = null;
   const syncVal = () => wrap.classList.toggle('has-val', !!input.value);
-  const go = (it) => { box.hidden = true; input.value = ''; syncVal(); location.hash = it.hash ? it.hash : it.v ? `#/${it.sp.id}/taxon/${it.v.taxid}` : `#/${it.sp.id}/${it.row.key}${set ? '?set=' + encodeURIComponent(set) : ''}`; };
-  const paint = () => { [...box.querySelectorAll('.sg')].forEach((c, k) => c.classList.toggle('on', k === on)); };
+  const setOpen = (v) => { box.hidden = !v; input.setAttribute('aria-expanded', String(!!v)); if (!v) input.removeAttribute('aria-activedescendant'); };
+  const go = (it) => { setOpen(false); input.value = ''; syncVal(); location.hash = it.hash ? it.hash : it.v ? `#/${it.sp.id}/taxon/${it.v.taxid}` : `#/${it.sp.id}/${it.row.key}${set ? '?set=' + encodeURIComponent(set) : ''}`; };
+  const paint = () => {
+    let actId = '';
+    [...box.querySelectorAll('.sg')].forEach((c, k) => {
+      c.setAttribute('role', 'option');
+      if (!c.id) c.id = `${lbId}-o${k}`;
+      const sel = k === on;
+      c.classList.toggle('on', sel);
+      c.setAttribute('aria-selected', String(sel));
+      if (sel) actId = c.id;
+    });
+    if (actId && !box.hidden) input.setAttribute('aria-activedescendant', actId);
+    else input.removeAttribute('aria-activedescendant');
+  };
   const showRecent = () => {
     if (only || input.value.trim()) return false;
     const rec = recentList().filter((r) => !spId || r.spId === spId);
-    if (!rec.length) { items = []; box.innerHTML = ''; box.hidden = true; return false; }
+    if (!rec.length) { items = []; box.innerHTML = ''; setOpen(false); return false; }
     items = rec.map((r) => ({ hash: r.hash }));
     on = 0;
     box.innerHTML = `<div class="sg-head"><span>Recent</span><button type="button" data-clear-rec="1">Clear</button></div>`
-      + rec.map((r) => `<div class="sg"><b>${esc(r.title)}</b><span class="nm">${esc(r.nm || '')}</span><span class="ct">${esc(r.ct || '')}</span><span class="sub">${r.spLabel ? `<span class="sp-tag">${esc(r.spLabel)}</span>` : ''}${esc(r.sub || '')}</span></div>`).join('');
-    box.hidden = false;
+      + rec.map((r, k) => `<div class="sg" role="option" id="${lbId}-o${k}" aria-selected="${k === 0}"><b>${esc(r.title)}</b><span class="nm">${esc(r.nm || '')}</span><span class="ct">${esc(r.ct || '')}</span><span class="sub">${r.spLabel ? `<span class="sp-tag">${esc(r.spLabel)}</span>` : ''}${esc(r.sub || '')}</span></div>`).join('');
+    setOpen(true);
     const clr = box.querySelector('[data-clear-rec]');
-    if (clr) clr.onclick = (ev) => { ev.stopPropagation(); recentClear(); items = []; box.innerHTML = ''; box.hidden = true; input.focus(); };
+    if (clr) clr.onclick = (ev) => { ev.stopPropagation(); recentClear(); items = []; box.innerHTML = ''; setOpen(false); input.focus(); };
     [...box.querySelectorAll('.sg')].forEach((d, k) => { d.onclick = () => go(items[k]); });
     paint();
     return true;
   };
   async function update() {
-    const q = input.value, sps = spId ? [await species(spId)] : await Promise.all(coreSpecies(await registry()).filter((x) => SPL.has(x.id)).map((x) => species(x.id).catch(() => null)));   // no index is loaded for the search: the shards serve the species not here
+    const q = input.value;
+    if (q.trim() && box.hidden) { box.innerHTML = '<div class="sg-loading" role="status" aria-live="polite">Searching…</div>'; setOpen(true); }
+    const sps = spId ? [await species(spId)] : await Promise.all(coreSpecies(await registry()).filter((x) => SPL.has(x.id)).map((x) => species(x.id).catch(() => null)));   // no index is loaded for the search: the shards serve the species not here
+    if (q !== input.value) return;
     const many = sps.filter(Boolean).length > 1;
     const t = q.trim().toLowerCase(), al = VALIAS[t] || [], vir = (t.length < 3 && !al.length) || only ? [] : sps.filter((sp) => sp && sp.viruses).flatMap((sp) => sp.viruses.map((v) => {
       const nm = v.name.toLowerCase(), spn = (v.species || '').toLowerCase(), score = nm === t || al.includes(nm) || spn === t ? 3 : nm.startsWith(t) || spn.startsWith(t) ? 2 : nm.includes(t) ? 1 : 0; return { v, sp, score }; }))
@@ -2074,42 +2227,51 @@ function mountSearch(host, { big = false, spId = null, autofocus = false, only =
         if (/virus|viral|corona|\bsars\b|sars-cov|covid|herpes|\bhiv\b|influenza|phage\b/i.test(t0)) return ' Viruses are searched by their own or their proteins\' names; every virus in the Atlas is listed on <a href="#/virus">the virus page</a>.';
         const near = sps.filter((sp) => sp && !sp.viruses).map((sp) => [sp, nearRow(sp, t0)]).filter(([, r]) => r).slice(0, 3);
         return near.length ? ` Close: ${near.map(([sp, r]) => `<a href="#/${sp.id}/${encodeURIComponent(r.key)}">${esc(r.gene)}</a>${many ? ` <span class="muted">(${esc(sp.reg.label)})</span>` : ''}`).join(', ')}.` : ' Try a gene symbol, UniProt accession, FlyBase ID or protein name.'; })()}</div>` : '');
-    box.hidden = !box.innerHTML;
+    setOpen(!!box.innerHTML);
     if (!items.length && t.length >= 2) homoNoPage(t).then((list) => {   // no protein page: a protein with only a homodimer entry opens on its row in the species' homodimer list
       if (q !== input.value) return; const hit = list.filter(([s2, a, g]) => (!spId || s2 === spId) && (a.toLowerCase() === t || a.split('-')[0].toLowerCase() === t || String(g).toLowerCase() === t)).slice(0, 5);
       if (!hit.length) return; const note = box.querySelector('.sg-note'); if (!note) return; const lab2 = (id) => { const x = (REG.species || []).find((y) => y.id === id); return x ? x.label : id; };
-      note.insertAdjacentHTML('beforeend', ` Homodimer only, no protein page: ${hit.map(([s2, a, g]) => `<a href="#/homodimers/${s2}?q=${encodeURIComponent(a)}">${esc(g || a)}</a> <span class="muted">(${esc(a)}, ${esc(lab2(s2))})</span>`).join(', ')}.`); box.hidden = false; });
-    if (!items.length && t.length >= 3 && !/[\s,;]/.test(t)) uniprotResolveInSpecies(q.trim(), spId, only).then((uh) => {
-      if (q !== input.value || !uh.length || items.length) return;
-      items = uh.slice(0, 6); on = 0; const multi = !spId || items.length > 1;
-      box.innerHTML = `<div class="sg-head"><span>UniProt synonym match for ${esc(q.trim())}</span></div>`
-        + items.map(({ row: r, sp: s2 }) => `<div class="sg"><b>${esc(r.gene)}</b><span class="nm">${esc(short(r.name))}</span><span class="ct" title="Moderate+ confidence pairs (iLIS ≥ 0.223) / pairs folded">${fmtInt(r.pos10)} / ${fmtInt(r.partners)}</span>
-          <span class="sub">${multi ? `<span class="sp-tag">${spName(s2.reg.label)}</span>` : ''}${esc(r.acc || '—')} · ${esc(r.id)} · UniProt alias</span></div>`).join('');
-      box.hidden = false;
-      [...box.querySelectorAll('.sg')].forEach((d, k) => { d.onclick = () => go(items[k]); });
-      paint();
-    });
+      note.insertAdjacentHTML('beforeend', ` Homodimer only, no protein page: ${hit.map(([s2, a, g]) => `<a href="#/homodimers/${s2}?q=${encodeURIComponent(a)}">${esc(g || a)}</a> <span class="muted">(${esc(a)}, ${esc(lab2(s2))})</span>`).join(', ')}.`); setOpen(true); });
+    if (!items.length && t.length >= 3 && !/[\s,;]/.test(t)) {
+      const spin = el('<div class="sg-loading" role="status" aria-live="polite">Checking UniProt synonyms…</div>');
+      box.appendChild(spin);
+      uniprotResolveInSpecies(q.trim(), spId, only).then((uh) => {
+        if (spin.isConnected) spin.remove();
+        if (q !== input.value || !uh.length || items.length) return;
+        items = uh.slice(0, 6); on = 0; const multi = !spId || items.length > 1;
+        box.innerHTML = `<div class="sg-head"><span>UniProt synonym match for ${esc(q.trim())}</span></div>`
+          + items.map(({ row: r, sp: s2 }, k) => `<div class="sg" role="option" id="${lbId}-o${k}" aria-selected="${k === 0}"><b>${esc(r.gene)}</b><span class="nm">${esc(short(r.name))}</span><span class="ct" title="Moderate+ confidence pairs (iLIS ≥ 0.223) / pairs folded">${fmtInt(r.pos10)} / ${fmtInt(r.partners)}</span>
+            <span class="sub">${multi ? `<span class="sp-tag">${spName(s2.reg.label)}</span>` : ''}${esc(r.acc || '—')} · ${esc(r.id)} · UniProt alias</span></div>`).join('');
+        setOpen(true);
+        [...box.querySelectorAll('.sg')].forEach((d, k) => { d.onclick = () => go(items[k]); });
+        paint();
+      }).catch(() => { if (spin.isConnected) spin.remove(); });
+    }
     [...box.querySelectorAll('.sg')].forEach((d, k) => d.onclick = () => go(items[k]));
     paint();
     for (const it of pairItems.slice(0, 3)) {
-      if (it.a.i != null && it.b.i != null) edges(it.sp, set).then((E) => {
-        if (q !== input.value || !box.isConnected) return;
-        const ed = (E.adj.get(it.a.i) || new Map()).get(it.b.i), elCt = box.querySelector(`.sg[data-pk="${CSS.escape(it.pk)}"] [data-pct]`);
-        if (ed && elCt) { elCt.textContent = `iLIS ${ed.best.toFixed(3)}`; elCt.style.cssText = bandSty(FPR.iLIS, ed.best); }
-      }).catch(() => {});
+      if (it.a.i != null && it.b.i != null) {
+        const lookup = set ? edges(it.sp, set).then((E) => (E.adj.get(it.a.i) || new Map()).get(it.b.i))
+          : edgesFor(it.sp, [[it.a.i, it.b.i]]).then((M) => M.get(`${Math.min(it.a.i, it.b.i)},${Math.max(it.a.i, it.b.i)}`));
+        lookup.then((ed) => {
+          if (q !== input.value || !box.isConnected) return;
+          const elCt = box.querySelector(`.sg[data-pk="${CSS.escape(it.pk)}"] [data-pct]`);
+          if (ed && elCt) { elCt.textContent = `iLIS ${ed.best.toFixed(3)}`; elCt.style.cssText = bandSty(FPR.iLIS, ed.best); }
+        }).catch(() => {});
+      }
     }
   }
   let _autoFocusing = false;
   input.addEventListener('focus', () => { if (_autoFocusing) return; if (!input.value.trim()) showRecent(); });
   input.addEventListener('click', () => { if (!input.value.trim() && box.hidden) showRecent(); });
-  input.addEventListener('input', () => { syncVal(); clearTimeout(timer); if (!input.value.trim()) { if (document.activeElement === input) showRecent(); else { box.hidden = true; items = []; } return; } timer = setTimeout(update, 60); });
+  input.addEventListener('input', () => { syncVal(); clearTimeout(timer); if (!input.value.trim()) { if (document.activeElement === input) showRecent(); else { setOpen(false); items = []; } return; } timer = setTimeout(update, 60); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown') { if (box.hidden && !input.value.trim() && showRecent()) { e.preventDefault(); return; } on = Math.min(items.length - 1, on + 1); paint(); e.preventDefault(); }
     else if (e.key === 'ArrowUp') { on = Math.max(0, on - 1); paint(); e.preventDefault(); }
     else if (e.key === 'Enter' && items[on >= 0 ? on : 0]) { go(items[on >= 0 ? on : 0]); }
-    else if (e.key === 'Escape') { box.hidden = true; }
+    else if (e.key === 'Escape') { setOpen(false); }
   });
-  const outside = (e) => { if (!host.isConnected) { document.removeEventListener('click', outside); return; } if (!host.contains(e.target)) box.hidden = true; };
+  const outside = (e) => { if (!host.isConnected) { document.removeEventListener('click', outside); return; } if (!host.contains(e.target)) setOpen(false); };
   document.addEventListener('click', outside);   // gone with the page
   if (autofocus) setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) { _autoFocusing = true; input.focus(); _autoFocusing = false; } }, 50);
   return input;
@@ -2448,8 +2610,9 @@ async function showcase() {
         $('#sc-cap').innerHTML = 'the protein pairs the release folded and scored: an edge per pair past the cutoff, darker for higher iLIS; ringed proteins bind themselves';
         $('#sc-cv').setAttribute('aria-label', `${s.gene}: network of its protein pairs past the cutoff`);
         $('#sc-open').textContent = `Open ${s.gene} →`; $('#sc-open').href = vh;
-        drawNet(s); box.querySelectorAll('.sc-dots button').forEach((b, i) => b.setAttribute('aria-current', i === at ? 'true' : 'false'));
-        box.classList.remove('sc-out'); return;
+        const paintV = () => { if (stale(gen) || !box.isConnected || S[at] !== s) return; drawNet(s); box.querySelectorAll('.sc-dots button').forEach((b, i) => b.setAttribute('aria-current', i === at ? 'true' : 'false')); box.classList.remove('sc-out'); };
+        if (window.d3) paintV(); else ensureD3().then(paintV).catch(() => box.classList.remove('sc-out'));
+        return;
       }
       $('#sc-gene').textContent = s.gene; $('#sc-gene').href = href; $('#sc-sp').textContent = s.spLabel;
       $('#sc-note').innerHTML = `<span class="q">c</span>lustered <span class="q">L</span>ocal <span class="q">I</span>nteraction <span class="q">P</span>rofiler (<span class="q">cLIP</span>) · ${s.k} cluster${plS(s.k)} · ${fmtInt(s.partners)} Moderate+ partner${plS(s.partners)}`;
@@ -2507,7 +2670,7 @@ async function viewDatasets() {
   app.innerHTML = `<div class="crumbs"><a href="#/">Atlas</a> / <a href="#/datasets">Datasets</a></div>
     <div class="card"><h1 style="margin:0 0 6px">Datasets</h1>
     <p class="muted" style="margin:0 0 4px">The papers whose predictions the Atlas holds, and what each covers. Each dataset links to its page, with its run settings and source files. The scores and tables are under CC BY 4.0; a copy is archived on <a href="${ARCHIVE}" target="_blank" rel="noopener">Zenodo ↗</a>, which the site reads when the lab's server is down.</p>
-    <p class="muted" style="margin:0 0 4px">A dataset counts its whole screen; a species page counts only that species' own proteins and pairs (an AlphaFold Database heterodimer screen can pair a species' proteins with those of another taxon), so the two can differ. Past 10% FPR: the pair's best model has iLIS ≥ ${CUT[10].toFixed(3)}.</p>
+    <p class="muted" style="margin:0 0 4px">A dataset counts its whole screen; a species page counts only that species' own proteins and pairs (an AlphaFold Database heterodimer screen can pair a species' proteins with those of another taxon), so the two can differ. Moderate+: the pair's best model has iLIS ≥ ${CUT[10].toFixed(3)}.</p>
     <ol class="reflist">${[...refs.values()].map(entry).join('')}</ol></div>`;
   // the counts: the registry's copy (registry_counts.py), else each manifest; a screen kept as a set inside a larger dataset
   // (the fly kinase–kinase and kinase–TF screens in FlyPredictome) joins the entry of the paper its kind cites, after that paper's own rows
@@ -2591,10 +2754,11 @@ async function viewAbout() {
       <b>iLIS</b>, the integrated local interaction score, computed by lis.py (${AFM} on GitHub) over residue pairs with predicted aligned error of at most 12 Å
       (LIS), and over those that are also in contact, Cβ–Cβ distance of at most 8 Å (cLIS): iLIS = √(LIS × cLIS). <b>iLISA</b> weighs iLIS by
       the size of the interface: iLISA = iLIS × iLIA, where iLIA = √(LIA × cLIA) and LIA and cLIA count the residue pairs that enter LIS and cLIS.</p>
-      <table class="cuts"><caption>Cutoffs at a 10%, 5% and 1% false-positive rate, from binary reference sets of the kind used to benchmark proteome-scale Y2H screens (positive reference sets of literature-curated interactions; random reference sets as negatives), in yeast, fly and human (357 positive and 1,255 negative pairs; ${cite('flypredictome')}), for the top-ranked model of a pair and for the average of its five models. The Atlas applies the top-ranked cutoffs to a pair's best model; on the same set that gives 10.4%, 5.3% and 1.1%. ipTM is as reported in the run logs (two decimals). actifpTM is lis.py's approximation of the actual interface pTM of Varga et al. (2025): the TM-score transform of the PAE over residue pairs in contact (Cβ ≤ 8 Å), best residue in either direction, rather than the published weighting by predicted contact probabilities, which needs the model's distogram; it runs higher than the published value (p53–MDM2, ColabFold: 0.97–0.98 against 0.90–0.95). Its cutoffs in the table were benchmarked on this approximation, so they apply to lis.py's actifpTM, not to the published metric. Cutoff tables: <a href="https://github.com/flyark/AFM-LIS/blob/main/thresholds_data_yfh_lipdockq.xlsx" target="_blank" rel="noopener">AFM-LIS repository ↗</a></caption>
+      <p class="muted" style="margin:6px 0 8px">Cutoffs at a 10%, 5% and 1% false-positive rate, from binary reference sets of the kind used to benchmark proteome-scale Y2H screens (positive reference sets of literature-curated interactions; random reference sets as negatives), in yeast, fly and human (357 positive and 1,255 negative pairs; ${cite('flypredictome')}), for the top-ranked model of a pair and for the average of its five models. The Atlas applies the top-ranked cutoffs to a pair's best model; on the same set that gives 10.4%, 5.3% and 1.1%. ipTM is as reported in the run logs (two decimals). actifpTM is lis.py's approximation of the actual interface pTM of Varga et al. (2025): the TM-score transform of the PAE over residue pairs in contact (Cβ ≤ 8 Å), best residue in either direction, rather than the published weighting by predicted contact probabilities, which needs the model's distogram; it runs higher than the published value (p53–MDM2, ColabFold: 0.97–0.98 against 0.90–0.95). Its cutoffs in the table were benchmarked on this approximation, so they apply to lis.py's actifpTM, not to the published metric. Cutoff tables: <a href="https://github.com/flyark/AFM-LIS/blob/main/thresholds_data_yfh_lipdockq.xlsx" target="_blank" rel="noopener">AFM-LIS repository ↗</a></p>
+      <div class="tbl-wrap"><table class="cuts" aria-label="Benchmarked confidence cutoffs">
         <thead><tr><th>Metric</th><th>Model</th><th>Moderate (10% FPR)</th><th>High (5% FPR)</th><th>Very high (1% FPR)</th></tr></thead>
         <tbody>${[['iLIS', 3], ['iLISA', 1], ['LIS', 3], ['cLIS', 3], ['ipTM', 2], ['ipSAE', 3], ['actifpTM', 3], ['pDockQ', 3], ['LIpDockQ', 3], ['pDockQ2', 3], ['LIpDockQ2', 3]]
-          .map(([m, d]) => [['top-ranked', FPR[m]], ['average of 5', FPR_AVG[m]]].map(([l, c], k) => `<tr${k ? ' class="avg"' : ''}>${k ? '' : `<th rowspan="2">${m === 'actifpTM' ? 'actifpTM*' : m}</th>`}<td class="mdl">${l}</td>${c ? c.map((v, j) => `<td style="color:${BAND_TXT[[10, 5, 1][j]]}">≥ ${v.toFixed(d)}</td>`).join('') : '<td>—</td><td>—</td><td>—</td>'}</tr>`).join('')).join('')}</tbody></table>
+          .map(([m, d]) => [['top-ranked', FPR[m]], ['average of 5', FPR_AVG[m]]].map(([l, c], k) => `<tr${k ? ' class="avg"' : ''}>${k ? '' : `<th rowspan="2">${m === 'actifpTM' ? 'actifpTM*' : m}</th>`}<td class="mdl">${l}</td>${c ? c.map((v, j) => `<td style="color:${BAND_TXT[[10, 5, 1][j]]}">≥ ${v.toFixed(d)}</td>`).join('') : '<td>—</td><td>—</td><td>—</td>'}</tr>`).join('')).join('')}</tbody></table></div>
       <p class="muted">* approximate: lis.py's estimate of actifpTM, the value these cutoffs were benchmarked on. ${CALIB} Where two human screens both called a pair, they placed the interface on nearly the same residues; which pairs they call agrees less often. Each screen's models and recycles are listed on its <a href="#/datasets">dataset page</a>. Every screen's residues and scores use PAE ≤ 12 Å and Cβ ≤ 8 Å.</p>
       <p>Each protein has one page per species that gathers its predictions from every screen. A pair predicted in two screens, or both ways round,
       keeps every model with its source. The interaction residues on both proteins are kept for every prediction, and each protein page runs
@@ -2762,17 +2926,26 @@ function ensureAtlasWasm() {
   }
   return ATLAS_WASM_P;
 }
-function runClip(rows, gene, cut, progress = null) {   // progress({ n, pairs, thinned }): what the worker is about to cluster
-  if (!CLIPW) { CLIPW = new Worker('clipworker.js?v=20261201a'); CLIPW.onmessage = (e) => { const w = clipWait.get(e.data.id); if (!w) return;
-    if (e.data.stage) { if (w.progress) w.progress(e.data); return; }
-    clipWait.delete(e.data.id); e.data.ok ? w.resolve(e.data) : w.reject(new Error(e.data.message)); }; }
-  const id = ++clipSeq;
-  return new Promise((resolve, reject) => { clipWait.set(id, { resolve, reject, progress }); CLIPW.postMessage({ id, livia: LIVIA, rows: rows.filter((r) => +r.iLIS >= cut), gene, cut }); });
+function warmClip() {
+  if (!CLIPW) {
+    CLIPW = new Worker('clipworker.js?v=20261203');
+    CLIPW.onmessage = (e) => { const w = clipWait.get(e.data.id); if (!w) return;
+      if (e.data.stage) { if (w.progress) w.progress(e.data); return; }
+      clipWait.delete(e.data.id); e.data.ok ? w.resolve(e.data) : w.reject(new Error(e.data.message)); };
+    try { CLIPW.postMessage({ type: 'warmup', livia: LIVIA }); } catch (_e) {}
+  }
+  return CLIPW;
 }
-function stopClip() {   // leaving a page mid-clustering: drop its job, so the next page does not wait behind it
+function runClip(rows, gene, cut, progress = null) {   // progress({ n, pairs, thinned }): what the worker is about to cluster
+  const w = warmClip(), id = ++clipSeq;
+  return new Promise((resolve, reject) => { clipWait.set(id, { resolve, reject, progress }); w.postMessage({ id, livia: LIVIA, rows: rows.filter((r) => +r.iLIS >= cut), gene, cut }); });
+}
+function stopClip() {   // leaving a page mid-clustering: cancel pending jobs by ID so the warm WASM worker stays alive
   if (!CLIPW || !clipWait.size) return;
-  CLIPW.terminate(); CLIPW = null;
-  for (const w of clipWait.values()) w.reject(new Error('The page changed.'));
+  for (const [id, w] of clipWait.entries()) {
+    try { CLIPW.postMessage({ type: 'cancel', id }); } catch (_e) {}
+    w.reject(new Error('The page changed.'));
+  }
   clipWait.clear();
 }
 const COLL = new Intl.Collator(undefined, { numeric: true });   // one collator for name sorts (UL2 before UL10); a fresh localeCompare per pair is 40x slower
@@ -2786,7 +2959,11 @@ const METRICS = { iLIS: 'iLIS', iLISA: 'iLISA', iLIA: 'iLIA', ipTM: 'ipTM', pTM:
 const ESCALE = { gray: ['#C5CCD4', '#1E2A38'], blue: ['#C6DBEF', '#08306B'], brown: ['#E8D9C4', '#5B3A1A'] };
 const ESCALE_LBL = { gray: 'gray', blue: 'blue', brown: 'brown', flat: 'off (one gray)' };
 const EFLAT = '#9AA5B1', KB_COL = { p: '#2166AC', g: '#E66100', pg: '#C04ACB' }, KB_DIM = '#C3CCD6';   // blue, orange and, for both, an orchid purple between them; apart with color blindness and from the gray, at least 3.4:1 on white; KB_DIM: unreported pairs while BioGRID is on
-const escale = (k) => d3.scaleLinear().domain([CUT[10], 0.85]).range(ESCALE[k] || ESCALE.gray).clamp(true);
+const _hexRgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const escale = (k) => {
+  const [c0, c1] = (ESCALE[k] || ESCALE.gray).map(_hexRgb), lo = CUT[10], span = 0.85 - lo;
+  return (v) => { const t = Math.max(0, Math.min(1, (v - lo) / span)); return `rgb(${Math.round(c0[0] + (c1[0] - c0[0]) * t)}, ${Math.round(c0[1] + (c1[1] - c0[1]) * t)}, ${Math.round(c0[2] + (c1[2] - c0[2]) * t)})`; };
+};
 const EGRAY = escale('gray');   // the fixed gray scale of the virus networks
 const kbPubs = (ph, ge) => [ph ? `physical, ${ph} publication${ph === 1 ? '' : 's'}` : '', ge ? `genetic, ${ge} publication${ge === 1 ? '' : 's'}` : ''].filter(Boolean).join('; ');
 const kbHit = (d, ev) => (ev === 'p' ? d.pubs > 0 : ev === 'g' ? d.gen > 0 : d.pubs > 0 || d.gen > 0);
@@ -3237,20 +3414,31 @@ function parseRes(v) {   // one item or comma-separated items (ranges, numbers, 
 function parseMotif(t) {   // → { pat, re (sticky), min } or null: at least two positions (one for a class such as [ST]), one of them not a wildcard
   let s = String(t || '').toUpperCase().replace(/\s+/g, ''); const pat = s, prosite = s.includes('-');
   s = s.replace(/-/g, ''); if (prosite) s = s.replace(/\.$/, '');   // a PROSITE pattern ends with a period
+  if (s.length > 64) return null;   // cap length to prevent pathological motif patterns
   const AA = 'ACDEFGHIKLMNPQRSTVWYUO', amb = { B: 'DN', Z: 'EQ', J: 'IL' }, set = (b) => b.split('').map((c) => amb[c] || c).join('');
-  let out = '', min = 0, fixed = false;
+  let out = '', min = 0, fixed = false, varQ = 0, prevWild = false, prevVar = false;
   for (let i = 0; i < s.length;) {
-    const c = s[i]; let el;
+    const c = s[i]; let el, isWild = false;
     if ((c === '^' || c === '<') && i === 0) { out += '^'; i++; continue; }
     if ((c === '$' || c === '>') && i === s.length - 1) { out += '$'; i++; continue; }
-    if (c === 'X' || c === '.') { el = '.'; i++; }
+    if (c === 'X' || c === '.') { el = '.'; isWild = true; i++; }
     else if (amb[c]) { el = `[${amb[c]}]`; fixed = true; i++; }
     else if (AA.includes(c)) { el = c; fixed = true; i++; }
     else if (c === '[' || c === '{') { const j = s.indexOf(c === '[' ? ']' : '}', i); if (j < 0) return null; let b = s.slice(i + 1, j), neg = c === '{';
       if (b[0] === '^') { neg = true; b = b.slice(1); } if (!b || /[^A-Z]|X/.test(b)) return null; el = `[${neg ? '^' : ''}${set(b)}]`; fixed = true; i = j + 1; }
     else return null;
     const r = s.slice(i).match(/^[({](\d+)(?:,(\d+))?[)}]/);
-    if (r) { const a = +r[1], b = r[2] != null ? +r[2] : a; if (b < a || b > 99) return null; out += `${el}{${a},${b}}`; min += a; i += r[0].length; } else { out += el; min++; }
+    if (r) {
+      const a = +r[1], b = r[2] != null ? +r[2] : a;
+      if (b < a || b > 99) return null;
+      const isVar = b > a;
+      if (isVar && ++varQ > 3) return null;   // cap variable quantifiers to prevent ReDoS backtracking
+      if (isWild && prevWild && (isVar || prevVar)) return null;   // reject adjacent variable wildcards
+      out += `${el}{${a},${b}}`; min += a; i += r[0].length; prevWild = isWild; prevVar = isVar;
+    } else {
+      if (isWild && prevWild && prevVar) return null;
+      out += el; min++; prevWild = isWild; prevVar = false;
+    }
   }
   return (min >= 2 || (min === 1 && /[[{]/.test(s))) && fixed ? { pat, re: new RegExp(out, 'y'), min } : null;
 }
@@ -3302,7 +3490,8 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
   let consOnly2 = hq0.get('cons') === '1';
   const qp = new URLSearchParams(); if (setId) qp.set('set', setId); if (iso) qp.set('iso', iso); if (RESQ) qp.set('res', resLabel(RESV)); if (CUT0 !== 10) qp.set('cut', CUT0); if (consOnly2) qp.set('cons', '1');
   for (const k of ['fpst', 'freqst', 'rlab', 'cl']) if (hq0.get(k)) qp.set(k, hq0.get(k));
-  const sp = await species(spId), P = resolveRow(sp, q), qs = qp.toString() ? `?${qp}` : '';
+  warmClip();
+  const [sp] = await Promise.all([species(spId), ensureD3()]), P = resolveRow(sp, q), qs = qp.toString() ? `?${qp}` : '';
   if (gone()) return;
   if (!P) { app.innerHTML = `<div class="empty">No protein “${esc(q)}” in the ${esc(spLow(sp.reg.label))} screens. <a href="#/${sp.id}">Search ${esc(spLow(sp.reg.label))} proteins</a><div class="miss" id="pp-miss" hidden style="text-align:left;max-width:640px;margin:12px auto 0"></div></div>`;
     explainMissing(sp, [q], { link: (id, names) => `#/${id}/${encodeURIComponent(names[0])}` }).then((L) => { const b = $('#pp-miss'); if (!b || gone() || !L.length) return; b.innerHTML = L.map((x) => `<div>${x}</div>`).join(''); b.hidden = false; });
@@ -3352,9 +3541,9 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
           <input type="search" id="sc-find" placeholder="Find partner" aria-label="Find a partner in the plot" style="width:140px"></div></div>
       <div class="overview"><div><div class="muted" id="sc-rho" style="margin:2px 0 8px"></div><div class="muted" id="sc-def" style="margin:-4px 0 8px" hidden></div><div class="plot" id="scat2"><canvas id="scatter-canvas" role="img" aria-label="Each partner's scores, one metric against another"></canvas></div><div class="legend" id="sc-legend"></div></div>
         <div><h3>Top partners <span class="muted">by iLIS</span>${tipQ("Each pair's best model (its best full-length model when it was also folded as a part). Models past: of the pair's models, how many reach Moderate confidence (iLIS ≥ 0.223).")}</h3>
-          <div class="tl-head"><span></span><span>Partner</span><span>Cluster</span><span title="the model's structure in LIVIA; LIVIA ↗* opens another model of the pair than the row's scores">Structure</span><span>iLIS</span><span>iLISA</span><span>ipTM</span><span title="models past: of the pair's models, how many reach Moderate confidence (iLIS ≥ 0.223)">models<br>past</span></div>
+          <div class="tl-head"><span></span><span>Partner</span><span>Cluster</span><span title="the model's structure in LIVIA; LIVIA ↗* opens another model of the pair than the row's scores">Structure</span><span>iLIS</span><span>iLISA</span><span>ipTM</span><span title="Models past: of the pair's models, how many reach Moderate confidence (iLIS ≥ 0.223)">Models<br>past</span></div>
           <ol class="toplist" id="toplist"></ol>
-          <div class="legend tl-key"><span>Confidence tier, each value by its own benchmarked cutoff</span><span class="tl-keys"><span><i style="background:${BAND[1]}"></i>Very high</span><span><i style="background:${BAND[5]}"></i>High</span><span><i style="background:${BAND[10]}"></i>Moderate</span><span><i style="background:#A7B2BF"></i>below</span></span></div>
+          <div class="legend tl-key"><span>Confidence tier, each value by its own benchmarked cutoff</span><span class="tl-keys"><span><i style="background:${BAND[1]}"></i>Very high</span><span><i style="background:${BAND[5]}"></i>High</span><span><i style="background:${BAND[10]}"></i>Moderate</span><span><i style="background:#A7B2BF"></i>Below cutoff</span></span></div>
           <div class="legend tl-key" id="tl-m3d" hidden></div></div></div></div>
     <div class="card" id="c-sites"><div class="card-head"><div><h2>Predicted binding sites</h2><div class="muted" id="clip-sub">Loading the predictions…</div><div class="muted clip-yours" id="clip-yours"></div></div>
         <div class="clip-ctl"><label class="ctl muted" title="a residue number, a residue range (10-19), a short sequence (ETLKKG) or a motif (LXXLL, [ST]P; every match): its sequence, domain, pLDDT and which models, partners and sites contact or include it; the link keeps it">Residue<input type="text" id="res-q" class="res-q" placeholder="10-19, 983 or motif" spellcheck="false" autocomplete="off" value="${esc(RESQ ? resLabel(RESV) : '')}"></label><div class="ctl"><span class="muted">iLIS cutoff</span><div class="seg" id="cut-seg" title="the cutoff of this card and of the frequency and fingerprint cards below it; kept in the link (other cards have their own)">${[10, 5, 1].map((f) => `<button data-f="${f}" class="${f === CUT0 ? 'on' : ''}">${tierName(f)} · ${CUT[f].toFixed(3)}</button>`).join('')}</div></div><label class="ctl muted" id="clip-cons-wrap" hidden title="Keep only partners passing the active iLIS cutoff in ≥2 models (filters out 1/5 single-seed noise in multi-model screens; excludes single-model AFDB pairs)"><input type="checkbox" id="clip-cons"${consOnly2 ? ' checked' : ''}> Consensus (≥2 models)</label></div></div>
@@ -3378,12 +3567,12 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     <div class="card" id="c-3d"><div class="card-head"><h2>3D structure</h2><span class="muted" id="struct-badge"></span></div>
       <p class="muted" style="margin:2px 0 6px">${esc(P.gene)} as predicted alone in the AlphaFold Database, residues colored by the cluster that consensus-contacts them · click clusters to isolate.${tipQ('Cn (N): N = models (AlphaFold ranks) in that cluster.')}</p>
       <div class="controls"><span>Highlight residues contacted by ≥</span><select id="commonality" aria-label="Share of a cluster's models that must contact a residue" title="Fraction of a cluster's members (models) that must contact a residue for it to take the cluster's color">${[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9].map((v) => `<option value="${v}"${v === 0.5 ? ' selected' : ''}>${Math.round(v * 100)}%</option>`).join('')}<option value="custom">custom…</option></select>
-        <span id="commonality-custom" hidden><input type="number" id="commonality-pct" min="1" max="100" step="1" style="width:64px" title="Any value from 1 to 100%; applied on Enter or when the field loses focus"> %</span>
+        <span id="commonality-custom" hidden><input type="number" id="commonality-pct" aria-label="Custom consensus percentage" min="1" max="100" step="1" style="width:64px" title="Any value from 1 to 100%; applied on Enter or when the field loses focus"> %</span>
         <span>of a cluster's members · color only clusters with ≥</span><input type="number" id="min-cluster" min="1" value="5" style="width:60px" aria-label="Smallest cluster shown"><span>models</span></div>
       ${chips}
       <div class="controls"><div class="ctl"><span>Color by</span><div class="seg" id="cmode"><button data-m="cluster" class="on">cluster</button><button data-m="plddt">pLDDT</button><button data-m="am" id="cm-am" hidden>AlphaMissense</button><button data-m="dom" id="cm-dom" hidden>domains</button></div></div>
         <span id="am-cut-wrap" hidden>AM pathogenicity average ≥ <select id="am-cutoff" aria-label="AlphaMissense pathogenicity average at least">${[0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9].map((v) => `<option value="${v}">${Math.round(v * 100)}%</option>`).join('')}</select></span></div>
-      <div class="viewer3d"><iframe id="viewer3d-frame" title="3D structure viewer"></iframe><div class="v3d-msg" id="v3d-msg">Loading the AlphaFold DB model…</div></div>
+      <div class="viewer3d"><iframe id="viewer3d-frame" title="3D structure viewer" sandbox="allow-scripts allow-downloads"></iframe><div class="v3d-msg" id="v3d-msg">The 3D viewer loads when this card scrolls into view.</div></div>
       <div class="legend" id="legend-3d"></div></div>
     <div class="card" id="c-res"><div class="card-head"><h2>Interaction residues</h2>
         <div class="controls" style="margin:0"><select id="res-partner" aria-label="Partner" style="max-width:300px"></select><input type="search" id="res-find" placeholder="Find partner" aria-label="Find a partner for the residue view" style="width:130px"><select id="res-rank" aria-label="Model" style="max-width:280px"></select><span id="res-struct"></span></div></div>
@@ -3413,10 +3602,10 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
       <div class="legend" id="net-legend"></div><div id="net-x"></div></div>
     <div class="card" id="c-pt"><div class="card-head"><h2>Interactors</h2>
       <div class="controls" style="margin:0"><select id="pt-src" aria-label="Which screens"><option value="0">all screens</option>${sp.dsIds.map((_, di) => (P.src & (1 << di) ? `<option value="${1 << di}">${esc(sp.dsShort[di])}</option>` : '')).join('')}</select>
-        <select id="pt-band" aria-label="Which partners, by FPR band"><option value="10">Moderate+ (iLIS ${CUT[10]})</option><option value="5">High+ (iLIS ${CUT[5]})</option><option value="1">Very high (iLIS ${CUT[1]})</option><option value="0">all predicted</option></select>
+        <select id="pt-band" aria-label="Which partners, by confidence tier"><option value="10">Moderate+ (iLIS ${CUT[10]})</option><option value="5">High+ (iLIS ${CUT[5]})</option><option value="1">Very high (iLIS ${CUT[1]})</option><option value="0">all predicted</option></select>
         <select id="pt-cl" aria-label="Which binding-site cluster" hidden><option value="0">all clusters</option></select>
         <select id="pt-kb" aria-label="Literature status in BioGRID" hidden><option value="">all literature</option><option value="unrep">not in BioGRID</option><option value="rep">reported in BioGRID</option><option value="ph">reported: physical</option><option value="ge">reported: genetic</option></select>
-        <label class="ctl" id="pt-showsrc-wrap" title="which screen each partner was predicted in"><input type="checkbox" id="pt-showsrc"> Source</label><label class="ctl" id="pt-cons-wrap" hidden title="keep only partners passing the selected cutoff in ≥2 models (removes 1/5 single-seed hits in multi-model screens)"><input type="checkbox" id="pt-cons"> Consensus (≥2)</label><label class="ctl" title="only the partners whose model opens in LIVIA (a LIVIA ↗ link)"><input type="checkbox" id="pt-struct"> Structure in LIVIA</label><input type="search" id="pt-filter" placeholder="Filter partners" style="width:180px"><button class="btn pt-reset-btn" id="pt-reset" type="button" hidden title="Reset partner table filters to defaults">Reset filters</button><button class="btn" id="pt-csv" type="button" style="height:28px;padding:0 10px;font-size:12.5px" title="download the shown interactors as CSV, with contact and local interaction residue ranges">↓ CSV</button></div></div>
+        <label class="ctl" id="pt-showsrc-wrap" title="which screen each partner was predicted in"><input type="checkbox" id="pt-showsrc"> Source</label><label class="ctl" id="pt-cons-wrap" hidden title="keep only partners passing the selected cutoff in ≥2 models (removes 1/5 single-seed hits in multi-model screens)"><input type="checkbox" id="pt-cons"> Consensus (≥2)</label><label class="ctl" title="only the partners whose model opens in LIVIA (a LIVIA ↗ link)"><input type="checkbox" id="pt-struct"> Structure in LIVIA</label><input type="search" id="pt-filter" aria-label="Filter partners" placeholder="Filter partners" style="width:180px"><button class="btn pt-reset-btn" id="pt-reset" type="button" hidden title="Reset partner table filters to defaults">Reset filters</button><button class="btn" id="pt-csv" type="button" style="padding:0 10px;font-size:12.5px" title="download the shown interactors as CSV, with contact and local interaction residue ranges">↓ CSV</button></div></div>
       <div class="muted card-note" id="pt-note" style="margin:2px 0 10px"></div>
       <div class="tbl-wrap"><table class="pt" id="pt"></table></div><div class="pager" id="pager"></div></div>
     <div class="card" id="c-orth"><div class="card-head"><div><h2>Orthologs</h2><div class="muted" id="orth-sub">The orthologs load when this card scrolls into view.</div></div><div class="controls" style="margin:0">${xticks}<span class="ctl orth-show" title="what the plot draws besides the bars">Show <label><input type="checkbox" data-o="dom"> domains</label><label><input type="checkbox" data-o="id"> identity</label><label><input type="checkbox" data-o="pl"> pLDDT</label></span></div></div>
@@ -3429,11 +3618,19 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
   { const bar = $('.subnav'); let cur = null, raf = 0;
     const spy = () => { raf = 0; if (!bar || !bar.isConnected) { window.removeEventListener('scroll', onScroll); return; }
       const phead = $('.phead');
-      if (phead) bar.classList.toggle('stuck', phead.getBoundingClientRect().bottom <= (document.querySelector('.top')?.offsetHeight || 56));
+      if (phead) {
+        const wasStuck = bar.classList.contains('stuck'), nowStuck = phead.getBoundingClientRect().bottom <= (document.querySelector('.top')?.offsetHeight || 56);
+        bar.classList.toggle('stuck', nowStuck);
+        if (nowStuck !== wasStuck && bar._edge) bar._edge();
+      }
       const lim = bar.getBoundingClientRect().bottom + 24; let on = null;
       for (const b of bar.querySelectorAll('button')) { const t = document.getElementById(b.dataset.t); if (t && !t.hidden && t.getBoundingClientRect().top <= lim) on = b; }
       if (on === cur) return; cur = on; bar.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === on));
-      if (on && bar.scrollWidth > bar.clientWidth + 1) bar.scrollTo({ left: Math.max(0, on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2), behavior: 'auto' }); };
+      if (on && bar.scrollWidth > bar.clientWidth + 1) {
+        const ctxW = bar.classList.contains('stuck') ? (bar.querySelector('.subnav-ctx')?.offsetWidth || 0) : 0;
+        bar.scrollTo({ left: Math.max(0, on.offsetLeft - ctxW - (bar.clientWidth - ctxW - on.offsetWidth) / 2), behavior: 'auto' });
+        if (bar._edge) bar._edge();
+      } };
     const onScroll = () => { if (!raf) raf = requestAnimationFrame(spy); };
     window.addEventListener('scroll', onScroll, { passive: true }); requestAnimationFrame(spy);
     if (bar) {
@@ -3547,9 +3744,9 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
       return; }
     const nm = (Y.byRow.get(P.i) || []).filter((x) => x.pkey !== P.key).length;
     if (YC && YC.err) { el.textContent = `Your models could not be placed on this axis (${YC.err}); the clustering shows the Atlas models only.`; return; }
-    if (!nm) { el.innerHTML = `Your predictions (${esc(Y.files.map((f) => f.name).join(', '))}) have no model of ${esc(P.gene)} with a partner past the 10% cutoff.`; return; }
+    if (!nm) { el.innerHTML = `Your predictions (${esc(Y.files.map((f) => f.name).join(', '))}) have no model of ${esc(P.gene)} with a partner at Moderate+ confidence.`; return; }
     const N = YC && YC.n, pl = N ? [['same', 'the same sequence'], ['stretch', 'placed by an exact stretch'], ['aligned', 'placed by alignment'], ['assumed', 'read in the same numbering: same length, no sequence'], ['out', 'left out: not placed on this axis']].filter(([k]) => N[k]).map(([k, t]) => `${fmtInt(N[k])} ${t}`).join(', ') : '';
-    el.innerHTML = `<label title="your models of ${esc(P.gene)} past the 10% cutoff, clustered with the Atlas models; read in this page only"><input type="checkbox" id="clip-yours-on"${on ? ' checked' : ''}> cluster your ${fmtInt(nm)} model${nm === 1 ? '' : 's'} of ${esc(P.gene)} with the Atlas models</label>${on && pl ? ` <span>(${pl})</span>` : ''}`;
+    el.innerHTML = `<label title="your models of ${esc(P.gene)} at Moderate+ confidence, clustered with the Atlas models; read in this page only"><input type="checkbox" id="clip-yours-on"${on ? ' checked' : ''}> cluster your ${fmtInt(nm)} model${nm === 1 ? '' : 's'} of ${esc(P.gene)} with the Atlas models</label>${on && pl ? ` <span>(${pl})</span>` : ''}`;
     $('#clip-yours-on').onchange = () => { yoursStrip(); cluster(); }; };
   const predCluster = new Map(), partnerCluster = new Map();
   // A partner folded as several constructs (a receptor's isoforms, its fragments): each one's scores and cluster, so a
@@ -3574,7 +3771,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
   const isoOpen = new Set();
   const clustered = () => !!(M && M.fingerprints.length >= 2);
   const allOn = () => !M || ACTIVE.size === M.k;
-  const S = { state: 'loading', map: null, mapOK: false };              // AlphaFold DB model of this protein
+  const S = { state: 'deferred', map: null, mapOK: false };              // AlphaFold DB model of this protein (loaded when #c-3d nears view)
   const V = { mode: 'cluster', thr: 0.5, minC: 5, amCut: 0, shown: false, want: false };
   const toStruct = (r) => (S.map ? S.map[r - 1] : r);
   const who = (label) => B.labels.get(label) || (String(label).startsWith('yours~') ? { key: String(label).split('~')[1], run: 'yours', yours: true } : { key: label, run: null });    // a cLIP partner label → partner key + screen run (yours~key: your predictions)
@@ -3627,7 +3824,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
           <td class="n">${fmtInt(c.n)}</td><td class="n">${fmtInt(t.n)}</td><td class="n">${fmtInt(t.p10)}</td><td class="n">${fmtInt(t.p5)}</td><td class="n">${fmtInt(t.p1)}</td>
           <td class="iso-top">${t.top.map((x) => `<a href="#/${sp.id}/${x.id}${scopeQ}">${esc(gname(x.id))}</a> <span class="num">${x.best.toFixed(2)}</span>`).join(' · ')}</td></tr>`; }).join('')}
       </tbody></table></div>
-      <p class="muted" style="margin:10px 0 0;font-size:13.5px">All ${fmtInt(BA.choices.length)} together${BA.split && sp.dsIds.length > 1 ? ` in ${esc(BA.split.part.ds.reg.short)}'s isoform files` : ''}: ${fmtInt(all.n)} partner${plS(all.n)}, ${fmtInt(all.p10)} past the 10% FPR cutoff${BA.split && sp.dsIds.length > 1 ? ' (the reference row also counts the other screens, so it can be larger)' : ''}.${few ? ` ${fmtInt(few)} ${few === 1 ? 'construct' : 'constructs'} folded with a single partner ${few === 1 ? 'is' : 'are'} not listed.` : ''}</p>`;
+      <p class="muted" style="margin:10px 0 0;font-size:13.5px">All ${fmtInt(BA.choices.length)} together${BA.split && sp.dsIds.length > 1 ? ` in ${esc(BA.split.part.ds.reg.short)}'s isoform files` : ''}: ${fmtInt(all.n)} partner${plS(all.n)}, ${fmtInt(all.p10)} at Moderate+ confidence${BA.split && sp.dsIds.length > 1 ? ' (the reference row also counts the other screens, so it can be larger)' : ''}.${few ? ` ${fmtInt(few)} ${few === 1 ? 'construct' : 'constructs'} folded with a single partner ${few === 1 ? 'is' : 'are'} not listed.` : ''}</p>`;
     if (!card.hidden) { const nav = $('.subnav'), btn = document.createElement('button'); btn.dataset.t = 'c-iso'; btn.textContent = `${WORD}s`; const ctx0 = nav && nav.querySelector('.subnav-ctx'); if (ctx0) ctx0.after(btn); else nav.prepend(btn);
       btn.onclick = () => window.scrollTo({ top: card.getBoundingClientRect().top + window.scrollY - barsBottom(), behavior: 'auto' }); }
   }
@@ -3691,7 +3888,9 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
       sub.textContent = has ? `No ortholog of ${P.gene} among the Atlas proteins of ${names} in ${al ? "the Alliance of Genome Resources' stringent set or PANTHER" : 'PANTHER'}.` : `Orthologs are listed for ${names}; ${sp.reg.label} is in neither the Alliance of Genome Resources nor PANTHER's reference genomes.`;
       $('#orth-list').innerHTML = ''; $('#c-orth').classList.add('orth-none'); return; }   // nothing below the note: no empty plot, legend or tick box
     renderOrthList();
-    const auto = [...list.filter(orthOwn), ...list.filter((o) => !orthOwn(o) && !o.reg2.seqOnly && o.sp2 !== 'rattus-norvegicus')].slice(0, 3);   // three species open by themselves, those with screens of their own first (mouse holds only AFDB pairs; rat never by itself); the rest on a click
+    await ensureAlign().catch(() => {});
+    if (gone()) return;
+    const auto = [...list.filter(orthOwn), ...list.filter((o) => !orthOwn(o) && !o.reg2.seqOnly && o.sp2 !== 'rattus-norvegicus')].slice(0, 1);   // open 1 ortholog automatically (those with own screens first); the rest open on click
     await Promise.all(auto.map((o) => orthOpen(o)));
   }
   async function orthOpen(o) {
@@ -3814,7 +4013,8 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     const open = C.tracks();
     if (!clustered() || !open.length) { host.innerHTML = ''; $(C.key).innerHTML = ''; C.setSite(0); C.renderSite([]); return; }
     for (const st of open) if (!st.m[cut]) { await orthCluster(st); if (gone()) return; }   // a new cutoff: cluster the open orthologs again
-    for (const st of open) if (st.seq2 && qSeq && st.al === null) st.al = ALIGN.align(qSeq, st.seq2) || false;   // false: too long to align in the page (ALIGN's cell cap)
+    if (!window.ALIGN && open.some((st) => st.seq2 && qSeq && st.al === null)) { await ensureAlign().catch(() => {}); if (gone()) return; }
+    for (const st of open) if (st.seq2 && qSeq && st.al === null) st.al = (window.ALIGN ? ALIGN.align(qSeq, st.seq2) : null) || false;   // false: too long to align in the page (ALIGN's cell cap)
     if (!$(`#${C.cvId}`, host)) host.innerHTML = `<canvas id="${C.cvId}" role="img" aria-label="${C.aria}"></canvas>`;
     const cv = $(`#${C.cvId}`, host), L = M.plen, W = host.clientWidth, AX = W < 640 ? AXL : 108, bw = (W - AX - AXR) / L, xOf = (r) => AX + (r - 1) * bw, xc = (r) => xOf(r) + bw / 2;
     const narrow = W < 640, FQ = orthFreq(M, allOn() ? null : ACTIVE), siteOf = (r) => (r >= 1 && r <= L && FQ.tot[r] ? FQ.dom(r) : 0);
@@ -3991,7 +4191,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     $('#clip-sub').textContent = 'Clustering…';
     let m = null, err = null;
     const progress = (s) => { if (gone() || job !== clipJob) return;
-      $('#clip-sub').textContent = `Clustering ${fmtInt(s.n)} model${plS(s.n)} at ${tierName(cut)}+ confidence…${s.thinned ? ` (one model per pair, because ${fmtInt(s.thinned.from)} passed)` : ''}`; };
+      $('#clip-sub').textContent = `Clustering ${fmtInt(s.n)} model${plS(s.n)} at ${tierPlus(cut)} confidence…${s.thinned ? ` (one model per pair, because ${fmtInt(s.thinned.from)} passed)` : ''}`; };
     let rows = CQ.rows; YC = null;
     if (YOURS && YOURS.spId === sp.id && (!$('#clip-yours-on') || $('#clip-yours-on').checked)) { try { YC = await yoursClipRows(YOURS, P, CQ, qSeq); } catch (e) { YC = { rows: [], n: {}, keys: new Set(), err: e.message || String(e) }; } if (gone() || job !== clipJob) return; if (YC && YC.rows.length) rows = CQ.rows.concat(YC.rows); }   // your models join the clustering
     if (consOnly2 && !ONE) {
@@ -4019,8 +4219,8 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     yoursStrip();
     const nY = M ? M.preds.filter((p) => String(p.partner).startsWith('yours~')).length : 0, yTxt = nY ? ` · ${fmtInt(nY)} of them from your predictions` : '';
     const cTxt = consOnly2 && !ONE ? ' · consensus ≥2 models/partner' : '';
-    if (M) $('#clip-sub').textContent = clustered() ? `${fmtInt(n)} model${plS(n)} of ${fmtInt(partnerCluster.size)} partner${plS(partnerCluster.size)} at ${tierName(cut)}+ confidence (iLIS ≥ ${CUT[cut]})${cTxt}${yTxt} · query ${fmtInt(M.plen)} aa · cosine distance, average linkage, silhouette${thin}`
-      : `${n ? 'Only one prediction' : 'No predictions'} at ${tierName(cut)}+ confidence (iLIS ≥ ${CUT[cut]}${cTxt}), so there is nothing to cluster.`;
+    if (M) $('#clip-sub').textContent = clustered() ? `${fmtInt(n)} model${plS(n)} of ${fmtInt(partnerCluster.size)} partner${plS(partnerCluster.size)} at ${tierPlus(cut)} confidence (iLIS ≥ ${CUT[cut]})${cTxt}${yTxt} · query ${fmtInt(M.plen)} aa · cosine distance, average linkage, silhouette${thin}`
+      : `${n ? 'Only one prediction' : 'No predictions'} at ${tierPlus(cut)} confidence (iLIS ≥ ${CUT[cut]}${cTxt}), so there is nothing to cluster.`;
     const want = !clustered() && V.mode === 'cluster' ? 'plddt' : clustered() && V.auto && S.mapOK ? 'cluster' : null;   // no clusters: show pLDDT until there are
     if (want) { V.auto = want === 'plddt'; V.mode = want; app.querySelectorAll('#cmode button').forEach((b) => b.classList.toggle('on', b.dataset.m === want)); }
     if (PALN.trk) drawOrth(PCFG); else { paraSites(); if (PALN.c) paraAlign(); }
@@ -4187,7 +4387,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
         g.fillStyle = RED; for (const [s, e] of runs(M.fingerprints[i])) { const x0 = X(xOf(s)), x1 = Math.max(x0 + 1, X(xOf(e + 1))); g.fillRect(x0, y0, x1 - x0, mh); }
         g.beginPath(); g.moveTo(rx1 + X(2), yc); g.lineTo(rx1 + X(11), yc - X(5)); g.lineTo(rx1 + X(11), yc + X(5)); g.closePath(); g.fill(); });
       const shownN = mine.filter((i) => on.has(i)).length;
-      found.innerHTML = !mine.length ? `<b>${esc(gname(hit.id))}</b> has no model at ${tierName(cut)}+ confidence.`
+      found.innerHTML = !mine.length ? `<b>${esc(gname(hit.id))}</b> has no model at ${tierPlus(cut)} confidence.`
         : `<b style="color:${RED}">${esc(gname(hit.id))}</b>: ${mine.length} model${mine.length === 1 ? '' : 's'}, in ${cl.map((c) => `<span style="color:${clusterColor(c, k)}">●</span> ${clusterLabel(c)}`).join(', ')}`
           + (shownN < mine.length ? ` · ${mine.length - shownN} hidden by the cluster choice above` : '') + (shownN ? ' · marked in red, the other models in gray' : '');
     }
@@ -4277,7 +4477,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     const passAll = B.partners.filter((p) => !p.rep && p.id !== P.key && p.best >= CUT[cut]);
     const kbHit = KB ? passAll.filter((p) => kbOf(p.id)).length : null;
     const parts = [];
-    parts.push(`<span><b>${fmtInt(passAll.length)}</b> partner${plS(passAll.length)} at ${tierName(cut)}+ confidence (iLIS ≥ ${CUT[cut].toFixed(3)})</span>`);
+    parts.push(`<span><b>${fmtInt(passAll.length)}</b> partner${plS(passAll.length)} at ${tierPlus(cut)} confidence (iLIS ≥ ${CUT[cut].toFixed(3)})</span>`);
     if (clustered()) {
       const sts = sitesOf(), big = sts[0], doms = qDomains(M.plen);
       const rTxt = big && big.ranges.length ? rangeText(stretches(big.ranges).slice(0, 3)) : '';
@@ -4294,7 +4494,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
   function renderSites() {
     updateExecSummary();
     const ans = $('#sites-answer'), map = $('#sites-map'); if (!ans) return;
-    if (!clustered()) { ans.innerHTML = M ? `No binding site to show: ${M.fingerprints.length ? 'only one model is' : 'no model is'} at ${tierName(cut)}+ confidence.` : 'Finding the binding sites…';
+    if (!clustered()) { ans.innerHTML = M ? `No binding site to show: ${M.fingerprints.length ? 'only one model is' : 'no model is'} at ${tierPlus(cut)} confidence.` : 'Finding the binding sites…';
       map.innerHTML = ''; $('#sites-domains').innerHTML = ''; $('#sites-more').hidden = true; if (M) renderResLook([]); return; }
     const sites = sitesOf(), doms = qDomains(M.plen), K = sites.length, np = partnerCluster.size, big = sites[0], lanesOrder = [...sites].sort((a, b) => a.c - b.c);
     const names = (ps) => ps.map((x) => pairA(x.key));
@@ -4306,7 +4506,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     const where = (st) => { if (!st.foot.length) return 'no residue shared by 30% of its predictions';
       const r = stretches(st.ranges), dn = siteDomains(st, doms);
       return `${r.length <= 6 ? `residues ${rangeText(r)}` : `residues ${rangeText(r.slice(0, 6))} and ${r.length - 6} more stretches`}${dn.length ? ` (${esc(dn.join('; '))})` : ''}`; };
-    ans.innerHTML = `<b>${esc(P.gene)}</b>: ${fmtInt(np)} partner${np === 1 ? ' is' : 's are'} predicted, at ${tierName(cut)}+ confidence, to contact ${K === 1 ? 'one site' : `${K} sites`}${partnerCluster.has(P.key) ? ` (including ${esc(P.gene)}\'s pair with itself; the header tiles count only the other partners)` : ''}.`
+    ans.innerHTML = `<b>${esc(P.gene)}</b>: ${fmtInt(np)} partner${np === 1 ? ' is' : 's are'} predicted, at ${tierPlus(cut)} confidence, to contact ${K === 1 ? 'one site' : `${K} sites`}${partnerCluster.has(P.key) ? ` (including ${esc(P.gene)}\'s pair with itself; the header tiles count only the other partners)` : ''}.`
       + ` The site with the most partners (${clusterLabel(big.c)}), at ${where(big)}, is contacted by ${fmtInt(big.partners.length)} of them${big.partners.length ? `, including ${andList(names(steady(big.partners).slice(0, 3)))}` : ''}.`
       + outOfSites();
     { const [pos] = [...big.hits].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0] || [], six = pos && qSeq ? qSeq.slice(Math.max(0, pos - 3), Math.max(0, pos - 3) + 6) : '';   // the most contacted residue of the largest site, and the sequence around it
@@ -4453,9 +4653,9 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     if (ev.plddt) meta.push(ev.plddt.count === 1 ? `AlphaFold DB pLDDT ${ev.plddt.mean.toFixed(1)}` : `AlphaFold DB pLDDT ${ev.plddt.mean.toFixed(1)} mean (${ev.plddt.min.toFixed(1)}–${ev.plddt.max.toFixed(1)})`);
     const shownC = ev.clirPartners.slice(0, 12), shownL = ev.lirOnlyPartners.slice(0, 10);
     const bodyTxt = !hit.length
-      ? `no model at ${tierName(cut)}+ confidence contacts ${one ? 'it' : 'these residues'} (cLIR, Cβ ≤ 8 Å)`
+      ? `no model at ${tierPlus(cut)} confidence contacts ${one ? 'it' : 'these residues'} (cLIR, Cβ ≤ 8 Å)`
         + (ev.lirOnlyPartners.length ? `; included in local interaction residues (LIR, PAE ≤ 12 Å) in ${fmtInt(ev.lirModels)} model${plS(ev.lirModels)} of ${fmtInt(ev.lirOnlyPartners.length)} partner${ev.lirOnlyPartners.length === 1 ? '' : 's'}: ${shownL.map((x) => pairA(x.key)).join(', ')}${ev.lirOnlyPartners.length > shownL.length ? ` and ${ev.lirOnlyPartners.length - shownL.length} more` : ''}.` : '.')
-      : `contacted (cLIR, Cβ ≤ 8 Å) in ${fmtInt(hit.length)} of ${fmtInt(ev.totalPassingModels)} model${plS(ev.totalPassingModels)} at ${tierName(cut)}+ confidence, by ${fmtInt(ev.clirPartners.length)} partner${ev.clirPartners.length === 1 ? '' : 's'}`
+      : `contacted (cLIR, Cβ ≤ 8 Å) in ${fmtInt(hit.length)} of ${fmtInt(ev.totalPassingModels)} model${plS(ev.totalPassingModels)} at ${tierPlus(cut)} confidence, by ${fmtInt(ev.clirPartners.length)} partner${ev.clirPartners.length === 1 ? '' : 's'}`
         + (siteHits.length ? `, in ${siteHits.map((x) => `<span style="color:${clusterColor(x.st.c, M.k)}">●</span> ${clusterLabel(x.st.c)} (${x.h} of ${x.st.n}${x.st.foot.some(inR) ? ', in its footprint' : ''})`).join(', ')}.` : '.')
         + byMatch
         + (shownC.length ? ` Contact partners: ${shownC.map((x) => pairA(x.key)).join(', ')}${ev.clirPartners.length > shownC.length ? ` and ${ev.clirPartners.length - shownC.length} more` : ''}.` : '')
@@ -4671,7 +4871,9 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
       box.innerHTML = shown.map((c) => `<span><i style="background:${col3D(clusterColor(c, M.k))}"></i>${clusterLabel(c)}</span>`).join('') + '<span><i style="background:#e6e6e6"></i>not a consensus contact</span>'; }
   }
   function show3D() {
-    V.want = true; if (S.state !== 'ready' || V.shown) return;
+    V.want = true;
+    if (S.state === 'deferred') { loadStructure(); return; }
+    if (S.state !== 'ready' || V.shown) return;
     const frame = $('#viewer3d-frame'); if (!frame) return;
     const comps = colorComponents(), built = JSON.stringify(comps);
     if (WARM3D.frame && WARM3D.ready && typeof Element.prototype.moveBefore === 'function' && typeof swapMolstarStructure === 'function' && WARM3D.frame !== frame && frame.parentElement) {
@@ -4705,7 +4907,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
       } };
     window.addEventListener('message', onReady);
     if (V3D_URL) { try { URL.revokeObjectURL(V3D_URL); } catch (e) {} }   // the previous page's Mol* page (it embeds the whole structure) is freed
-    V3D_URL = URL.createObjectURL(new Blob([buildMolstarPage(S.text, 'mmcif', comps, LIVIA)], { type: 'text/html' })); frame.src = V3D_URL;
+    V3D_URL = URL.createObjectURL(new Blob([buildSafeMolstarPage(S.text, 'mmcif', comps)], { type: 'text/html' })); frame.src = V3D_URL;
     V.shown = true; $('#v3d-msg').hidden = true; legend3D();
   }
   let _hoverSr = 0;
@@ -4743,13 +4945,18 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     const best = cands[0];
     return best && (best.covered >= 100 || best.frac >= 0.2) ? best : null;   // close enough to place residues on: at least 100 identical residues, or a fifth of the construct
   }
-  async function loadDomains() {   // the protein's domains on its UniProt sequence (S.uniSeq: AFDB's copy when it has a model of this accession, else UniProt's): the table's entry when Pfam annotated that sequence, else the live lookup
-    const e = await afdbEntry(P.acc), seq = e && !e.failed && e.seq ? e.seq : await uniprotSeq(P.acc); if (gone()) return;   // AFDB's answer is already on its way for the 3D card
+  let domainsStarted = false, structStarted = false;
+  async function loadDomains() {   // the protein's domains on its UniProt sequence: prefer bundle sequence to avoid eager AFDB/UniProt fetches
+    if (domainsStarted || !P.acc) return; domainsStarted = true;
+    let seq = qSeq || '';
+    if (!seq) { const e = await afdbEntry(P.acc); if (gone()) return; seq = e && !e.failed && e.seq ? e.seq : await uniprotSeq(P.acc); if (gone()) return; }
     if (seq) S.uniSeq = seq;
     const d = await domainsOf(P.acc, seq || ''); if (gone()) return; S.domains = d; if ($('#cm-dom')) $('#cm-dom').hidden = !(d && d.length); if (V.mode === 'dom') recolor3D(); drawFreq(); drawOrth(); if (PALN.trk) drawOrth(PCFG); if (clustered()) renderSites(); else if (M) renderResLook([]);
   }
   async function loadStructure() {
+    if (structStarted) return; structStarted = true; S.state = 'loading';
     const msg = (t) => { const m = $('#v3d-msg'); if (m) { m.hidden = false; m.innerHTML = t; } };
+    msg('Loading the AlphaFold DB model…');
     const noGene = ['construct', 'other species'].includes(P.status);   // a tagged construct or a foreign protein: no gene to look up
     if (!P.acc && noGene) { S.state = 'none'; msg('No UniProt accession for this protein, so there is no AlphaFold DB model to show.'); return; }
     try { await liviaReady(); } catch (e) { if (!gone()) { S.state = 'none'; msg(esc(e.message)); } return; }
@@ -4847,11 +5054,12 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     canvasAxes(g, xs, ys, m, W, H, title(xK), title(yK));
     g.save(); g.lineWidth = 1; g.font = '10.5px "IBM Plex Mono", ui-monospace, monospace';
     const dash = (x0, y0, x1, y1) => { const L = Math.hypot(x1 - x0, y1 - y0); g.beginPath(); for (let t = 0; t < L; t += 8) { const a = t / L, b = Math.min(L, t + 4) / L; g.moveTo(x0 + (x1 - x0) * a, y0 + (y1 - y0) * a); g.lineTo(x0 + (x1 - x0) * b, y0 + (y1 - y0) * b); } g.stroke(); };   // dashes as segments: canvas2svg has no setLineDash
+    const cutLabelsY = [], cutLabelsX = [];
     [10, 5, 1].forEach((f, j) => {   // benchmarked cutoffs of the metric on each axis (single models)
-      g.strokeStyle = BAND[f]; g.fillStyle = BAND[f];
+      g.strokeStyle = BAND[f];
       const vy = FPR[yK] && FPR[yK][j], vx = FPR[xK] && FPR[xK][j];
-      if (vy != null && vy <= ys.domain()[1]) { const y = Math.round(ys(vy)) + 0.5; dash(m.l, y, W - m.r, y); g.textAlign = 'right'; g.textBaseline = 'bottom'; g.fillText(`${tierName(f)} (${vy})`, W - m.r - 2, y - 3); }
-      if (vx != null && vx <= xs.domain()[1]) { const x = Math.round(xs(vx)) + 0.5; dash(x, m.t, x, H - m.b); g.textAlign = 'center'; g.textBaseline = 'bottom'; g.fillText(({ 10: 'Mod.', 5: 'High', 1: 'V. high' }[f] || `${f}%`), x, m.t - 5); }
+      if (vy != null && vy <= ys.domain()[1]) { const y = Math.round(ys(vy)) + 0.5; dash(m.l, y, W - m.r, y); cutLabelsY.push([f, vy, y]); }
+      if (vx != null && vx <= xs.domain()[1]) { const x = Math.round(xs(vx)) + 0.5; dash(x, m.t, x, H - m.b); cutLabelsX.push([f, x]); }
     });
     g.restore();
     const rad = (q) => (per ? 2.2 + 8 * Math.min(1, (q.t.avg || 0) / 0.8) : q.c ? 4.3 : 2.5);
@@ -4861,6 +5069,12 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     const ringed = scKnown === 'all' ? reportedPts : scKnown === 'pass' ? reportedPts.filter(passing) : [];   // reported in BioGRID (physical): a translucent dark ring
     for (const q of ringed) { g.beginPath(); g.arc(xs(q.x), ys(q.y), rad(q) + 1.3, 0, 2 * Math.PI);
       g.lineWidth = passing(q) ? 1.4 : 1; g.strokeStyle = passing(q) ? 'rgba(23,38,58,0.6)' : 'rgba(23,38,58,0.3)'; g.stroke(); }
+    // Draw cutoff labels after dots with a crisp white halo; skip overlapping X labels (<34 px apart)
+    g.save(); g.font = '10.5px "IBM Plex Mono", ui-monospace, monospace'; g.lineWidth = 3; g.lineJoin = 'round'; g.strokeStyle = 'rgba(255,255,255,0.92)';
+    for (const [f, vy, y] of cutLabelsY) { const txt = `${tierName(f)} (${vy})`; g.fillStyle = BAND[f]; g.textAlign = 'right'; g.textBaseline = 'bottom'; g.strokeText(txt, W - m.r - 2, y - 3); g.fillText(txt, W - m.r - 2, y - 3); }
+    let prevX = -1e9;
+    for (const [f, x] of cutLabelsX.sort((a, b) => a[1] - b[1])) { if (Math.abs(x - prevX) < 34) continue; prevX = x; const txt = ({ 10: 'Mod.', 5: 'High', 1: 'V. high' }[f] || `${f}%`); g.fillStyle = BAND[f]; g.textAlign = 'center'; g.textBaseline = 'bottom'; g.strokeText(txt, x, m.t - 5); g.fillText(txt, x, m.t - 5); }
+    g.restore();
     if (per) {   // label the top partners where a label fits, never on a cutoff label or another label
       const placed = [], shown = [];
       [10, 5, 1].forEach((f, j) => { const vy = FPR[yK] && FPR[yK][j], vx = FPR[xK] && FPR[xK][j];
@@ -4999,23 +5213,27 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
   const showSrc = () => SRC0 && !!T.showSrc;   // the Source column is hidden until asked for (several screens make it wide)
   const AX = !VX && sp.reg && sp.reg.structs ? new Map() : null;
   if (AX) afdbPartnerRows(sp, P.i, B.partners).then((m) => { if (gone()) return; for (const [j, x] of m) AX.set(j, x); drawTable(); drawTopList(); });
-  const COLTIP = { pair: "the pair's page: its interaction residues and every model", d3: "the model's structure in LIVIA; LIVIA ↗* opens another model of the pair than the row's scores", spans: `contact residue stretches (cLIR) on ${P.gene} in this pair's best model; hover for exact ranges and local interaction residues (LIR)`, pass: `models past: of the pair's models, how many reach Moderate confidence (iLIS ≥ 0.223) (iLIS ≥ ${CUT[10]}), in the screens shown` };
+  const COLTIP = { pair: "the pair's page: its interaction residues and every model", d3: "the model's structure in LIVIA; LIVIA ↗* opens another model of the pair than the row's scores", spans: `contact residue stretches (cLIR) on ${P.gene} in this pair's best model; hover for exact ranges and local interaction residues (LIR)`, pass: `Models past: of the pair's models, how many reach Moderate confidence (iLIS ≥ ${CUT[10]}), in the screens shown` };
   const asciiRanges = (rs) => rs.map(([a, b]) => (a === b ? String(a) : `${a}-${b}`)).join(';');
+  const _spanCache = new WeakMap(), EMPTY_SPAN = { short: '', tip: '', qC: '', qL: '', pC: '', pL: '', start: NaN };
   const modelSpans = (bm, pid) => {
-    if (!bm) return { short: '', tip: '', qC: '', qL: '', pC: '', pL: '', start: NaN };
+    if (!bm) return EMPTY_SPAN;
+    const hit = _spanCache.get(bm); if (hit) return hit;
     const qS = ifaceSide(B, P, bm.qc, bm.qLen), oR = sp.byKey.get(pid) || { gene: pid, clen: bm.pLen, len: 0 }, pS = ifaceSide(B, oR, bm.pc, bm.pLen);
     const qCr = runs(expand(bm.qC).map((r) => r + qS.shift)), qLr = runs(expand(bm.qL).map((r) => r + qS.shift));
     const pCr = runs(expand(bm.pC).map((r) => r + pS.shift)), pLr = runs(expand(bm.pL).map((r) => r + pS.shift));
     const st = stretches(qCr), sh = !st.length ? '' : st.length <= 3 ? rangeText(st) : `${rangeText(st.slice(0, 3))}, +${st.length - 3}`;
     const tip = [qCr.length ? `${P.gene} contact residues (cLIR): ${rangeText(qCr)}` : '', qLr.length ? `${P.gene} local interaction residues (LIR): ${rangeText(qLr)}` : ''].filter(Boolean).join(' · ');
-    return { short: sh, tip, qC: asciiRanges(qCr), qL: asciiRanges(qLr), pC: asciiRanges(pCr), pL: asciiRanges(pLr), start: qCr.length ? qCr[0][0] : NaN };
+    const res = { short: sh, tip, qC: asciiRanges(qCr), qL: asciiRanges(qLr), pC: asciiRanges(pCr), pL: asciiRanges(pLr), start: qCr.length ? qCr[0][0] : NaN };
+    _spanCache.set(bm, res); return res;
   };
   let lastTableList = [];
   const colsNow = () => VX ? [['gene', 'Partner'], ['c', 'Cluster'], ['pair', 'Residues'], ['d3', 'Structure'], ...VMCOL.map((k) => ['m:' + k, k === 'actifpTM' ? 'actifpTM*' : k]), ['contacts', 'Contacts'], ['spans', 'Contact spans']]
     : [['gene', 'Partner'], ['c', 'Cluster'], ...(showSrc() ? [['src', 'Source']] : []), ['pair', 'Residues'], ['d3', 'Structure'], ['best', 'iLIS'],
       ...BCOL.map((k) => ['b:' + k, k === 'actifpTM' ? 'actifpTM*' : k]), ['contacts', 'Contacts'], ...(ONE ? [] : [['pass', 'Models past']]), ['spans', 'Contact spans']];
   function drawTable() {
-    let list = B.partners.map((p) => { const r = sp.byKey.get(p.id), spn = modelSpans(p.bm, p.id); return { ...p, gene: r ? r.gene : p.id, name: r ? r.name : '', acc: r ? r.acc : '', c: partnerCluster.get(p.id) || 0, spn, spans: spn.start, pass: p.preds.filter((x) => x.iLIS >= CUT[10]).length, ...(VX ? (() => { const x = r && VX.get(r.i), o = { vx: x };
+    const needSpansAll = T.sort === 'spans' || (!!T.filter && /\d/.test(T.filter));
+    let list = B.partners.map((p) => { const r = sp.byKey.get(p.id), spn = needSpansAll ? modelSpans(p.bm, p.id) : null; return { ...p, gene: r ? r.gene : p.id, name: r ? r.name : '', acc: r ? r.acc : '', c: partnerCluster.get(p.id) || 0, spn, spans: spn ? spn.start : NaN, pass: p.preds.filter((x) => x.iLIS >= CUT[10]).length, ...(VX ? (() => { const x = r && VX.get(r.i), o = { vx: x };
       for (const k of VMCOL) o['m:' + k] = x && Number.isFinite(x.m[k]) ? x.m[k] : NaN;
       o['m:iLIS'] = p.best; o['m:ipTM'] = p.iptmBest; return o; })() : { ax: r && AX ? AX.get(r.i) : null, ...Object.fromEntries(BCOL.map((k) => ['b:' + k, p.bm && Number.isFinite(p.bm[k]) ? p.bm[k] : NaN])) }) }; });
     if (T.src) list = list.filter((p) => (SETS ? p.sets.includes(T.src) : p.src & T.src));
@@ -5040,6 +5258,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     lastTableList = list;
     const per = 40, pages = Math.max(1, Math.ceil(list.length / per)); T.page = Math.min(T.page, pages - 1);
     const view = list.slice(T.page * per, T.page * per + per), k = M ? M.k : 1;
+    for (const p of view) if (!p.spn) { p.spn = modelSpans(p.bm, p.id); p.spans = p.spn.start; }
     $('#pt-note').innerHTML = (() => {   // one line per kind of note, each led by its subject, instead of one run-on line
       const entry = B.partners.map((x) => (sp.byKey.get(x.id) || {}).gene || '').find((n) => ENTRY_NAME.test(n));
       const notes = [ONE || VX ? '' : '<span class="nl-k">Models past</span> of the pair\'s models, how many reach Moderate confidence (iLIS ≥ 0.223)', 'actifpTM* is approximate', entry ? `a name such as ${esc(entry)} is a UniProt entry with no gene symbol` : ''].filter(Boolean);
@@ -5054,12 +5273,12 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
       const tag = xs ? ` <button type="button" class="iso-tag" data-iso="${esc(p.id)}" aria-expanded="${!!open}" title="${esc(isoTip(p, xs))}">${xs.length} ${isoWord(xs)} ${open ? '▾' : '▸'}</button>` : '';
       const subs = open ? xs.map((x) => { const c = isoCluster(x), bb = bandOf(x.best), fu = x.bm && fpUrl(B, x.bm.run, x.bm.rank), xsSp = modelSpans(x.bm, p.id);   // one construct of the partner: its best-iLIS model's scores (every column, as the row), its run in LIVIA, contacts
         return `<tr class="iso-sub"><td class="g">${esc(x.label)}</td><td>${c ? `<span class="mdot" style="background:${clusterColor(c, k)}"></span>${clusterLabel(c, true)}` : '<span class="muted">—</span>'}</td>
-          ${showSrc() ? '<td></td>' : ''}<td class="nm c">${fmtInt(x.n)} model${x.n === 1 ? '' : 's'}</td><td class="c">${fu ? `<a href="${esc(fu)}" target="_blank" rel="noopener" data-m3d title="Opens this construct's model (${esc(sp.dsShort[x.bm.di] || '')} rank ${x.bm.rank}), in ${fpPage(B, x.bm.run)}">LIVIA ↗</a>` : ''}</td><td class="n v" style="color:${BAND_TXT[bb]};font-weight:${BAND_W[bb]}" title="${bandLabel[bb]}${fromScr(x.bm)}">${x.best.toFixed(3)}</td>
+          ${showSrc() ? '<td></td>' : ''}<td class="nm c">${fmtInt(x.n)} model${x.n === 1 ? '' : 's'}</td><td class="c">${fu ? `<a href="${esc(fu)}" target="_blank" rel="noopener" data-m3d title="Opens this construct's model (${esc(sp.dsShort[x.bm.di] || '')} rank ${x.bm.rank}), in ${fpPage(B, x.bm.run)}">LIVIA ↗</a>` : '<span class="muted">–</span>'}</td><td class="n v" style="color:${BAND_TXT[bb]};font-weight:${BAND_W[bb]}" title="${bandLabel[bb]}${fromScr(x.bm)}">${x.best.toFixed(3)}</td>
           ${BCOL.map((kk) => { const val = x.bm ? x.bm[kk] : NaN; return kk === 'ipTM' ? `<td class="n v" style="${bandSty(FPR.ipTM, val)}" title="this construct's best model's ipTM">${vmfmt(kk, val)}</td>` : `<td class="n">${vmfmt(kk, val)}</td>`; }).join('')}
           <td class="n${ONE ? ' sep-r' : ''}">${fmtInt(x.contacts)}</td>${ONE ? '' : `<td class="n sep-r">${x.pass} / ${x.n}</td>`}<td class="spn"${xsSp.tip ? ` title="${esc(xsSp.tip)}"` : ''}>${xsSp.short ? esc(xsSp.short) : '<span class="muted">–</span>'}</td></tr>`; }).join('') : '';
       if (VX) { const x = p.vx, href = `#/${sp.id}/${P.key}/${p.id}${scopeQ}`, kb = kbOf(p.id);
         const same = p.rep ? ` <span class="muted" title="The same two sequences as ${esc(gname(p.repOf || ''))} (UniProt holds this sequence under several accessions): counted once, under that partner">same as ${esc(gname(p.repOf || ''))}</span>` : '';
-        return `<tr${p.rep ? ' class="rep"' : ''}><td class="g"><a href="#/${sp.id}/${p.id}"${kb ? ` class="${kb.ph ? 'kb-p' : ''}${kb.ph && kb.ge ? ' ' : ''}${kb.ge ? 'kb-g' : ''}" title="${kbTip(kb)}"` : ` title="${esc(p.name)}"`}>${esc(p.gene)}</a>${(() => { const c1 = B.cons && p.bm ? [B.cons.get(p.bm.qc), B.cons.get(p.bm.pc)].filter((c) => c && c.kind === 'isoform') : []; return c1.length ? ` <span class="muted iso-via" title="the best model came from this isoform">via ${esc(c1.map((c) => isoLab(c.label, c.len)).join(' × '))}</span>` : ''; })()}${(() => { const d = isoSplit(B.cons, p.preds); return d ? ` <span class="flag iso-diff" title="isoforms differ at the 10% FPR cutoff: ${esc(d.map((x) => `${isoLab(x.q, x.ql)} × ${isoLab(x.o, x.pl)} ${x.best.toFixed(3)}`).join('; '))}">iso ≠</span>` : ''; })()}${same}</td>
+        return `<tr${p.rep ? ' class="rep"' : ''}><td class="g"><a href="#/${sp.id}/${p.id}"${kb ? ` class="${kb.ph ? 'kb-p' : ''}${kb.ph && kb.ge ? ' ' : ''}${kb.ge ? 'kb-g' : ''}" title="${kbTip(kb)}"` : ` title="${esc(p.name)}"`}>${esc(p.gene)}</a>${(() => { const c1 = B.cons && p.bm ? [B.cons.get(p.bm.qc), B.cons.get(p.bm.pc)].filter((c) => c && c.kind === 'isoform') : []; return c1.length ? ` <span class="muted iso-via" title="the best model came from this isoform">via ${esc(c1.map((c) => isoLab(c.label, c.len)).join(' × '))}</span>` : ''; })()}${(() => { const d = isoSplit(B.cons, p.preds); return d ? ` <span class="flag iso-diff" title="isoforms differ at the Moderate cutoff: ${esc(d.map((x) => `${isoLab(x.q, x.ql)} × ${isoLab(x.o, x.pl)} ${x.best.toFixed(3)}`).join('; '))}">iso ≠</span>` : ''; })()}${same}</td>
           <td>${p.c ? `<span class="mdot" style="background:${clusterColor(p.c, k)}"></span>${clusterLabel(p.c, true)}` : '<span class="muted">—</span>'}</td>
           <td class="c"><a href="${href}" title="the pair's page: its interaction residues and every model">view</a></td>
           <td class="c">${x && x.shown && x.model ? `<a href="${LIVIA}dimer.html?id=${encodeURIComponent(x.model)}" target="_blank" rel="noopener" title="${esc(x.model)} in LIVIA, from the AlphaFold Database">LIVIA ↗</a>`
@@ -5070,7 +5289,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
           <td class="n sep-r">${fmtInt(p.contacts)}</td><td class="spn"${p.spn.tip ? ` title="${esc(p.spn.tip)}"` : ''}>${p.spn.short ? esc(p.spn.short) : '<span class="muted">–</span>'}</td></tr>`; }
       const same = p.rep ? ` <span class="muted" title="The same two sequences as ${esc(gname(p.repOf || ''))}: counted once, under that partner">same as ${esc(gname(p.repOf || ''))}</span>` : '';
       const href = `#/${sp.id}/${P.key}/${p.id}${scopeQ}`, kb = kbOf(p.id), ax = p.ax;
-      return `<tr${p.rep ? ' class="rep"' : ''}><td class="g"><a href="#/${sp.id}/${p.id}"${kb ? ` class="${kb.ph ? 'kb-p' : ''}${kb.ph && kb.ge ? ' ' : ''}${kb.ge ? 'kb-g' : ''}" title="${kbTip(kb)}"` : ` title="${esc(p.name)}"`}>${esc(p.gene)}</a>${tag}${(() => { const c1 = B.cons && p.bm ? [B.cons.get(p.bm.qc), B.cons.get(p.bm.pc)].filter((c) => c && c.kind === 'isoform') : []; return c1.length ? ` <span class="muted iso-via" title="the best model came from this isoform">via ${esc(c1.map((c) => isoLab(c.label, c.len)).join(' × '))}</span>` : ''; })()}${(() => { const d = isoSplit(B.cons, p.preds); return d ? ` <span class="flag iso-diff" title="isoforms differ at the 10% FPR cutoff: ${esc(d.map((x) => `${isoLab(x.q, x.ql)} × ${isoLab(x.o, x.pl)} ${x.best.toFixed(3)}`).join('; '))}">iso ≠</span>` : ''; })()}${same}</td>
+      return `<tr${p.rep ? ' class="rep"' : ''}><td class="g"><a href="#/${sp.id}/${p.id}"${kb ? ` class="${kb.ph ? 'kb-p' : ''}${kb.ph && kb.ge ? ' ' : ''}${kb.ge ? 'kb-g' : ''}" title="${kbTip(kb)}"` : ` title="${esc(p.name)}"`}>${esc(p.gene)}</a>${tag}${(() => { const c1 = B.cons && p.bm ? [B.cons.get(p.bm.qc), B.cons.get(p.bm.pc)].filter((c) => c && c.kind === 'isoform') : []; return c1.length ? ` <span class="muted iso-via" title="the best model came from this isoform">via ${esc(c1.map((c) => isoLab(c.label, c.len)).join(' × '))}</span>` : ''; })()}${(() => { const d = isoSplit(B.cons, p.preds); return d ? ` <span class="flag iso-diff" title="isoforms differ at the Moderate cutoff: ${esc(d.map((x) => `${isoLab(x.q, x.ql)} × ${isoLab(x.o, x.pl)} ${x.best.toFixed(3)}`).join('; '))}">iso ≠</span>` : ''; })()}${same}</td>
         <td>${p.c ? `<span class="mdot" style="background:${clusterColor(p.c, k)}"></span>${clusterLabel(p.c, true)}` : '<span class="muted">—</span>'}</td>
         ${showSrc() ? `<td class="srcc"${(() => { const t = overlapNote(sp, B, p.preds, P); return t ? ` title="${esc(t)}"` : ''; })()}>${SETS ? setBadges(p.sets) : srcBadges(sp, p.src)}</td>` : ''}
         <td class="c"><a href="${href}" title="the pair's page: its interaction residues and every model">view</a></td>
@@ -5144,7 +5363,8 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     for (const p of lastTableList) {
       const kb = kbOf(p.id), kbTxt = !kb ? '' : kb.ph && kb.ge ? 'physical+genetic' : kb.ph ? 'physical' : 'genetic';
       const vals = mcols.map((kk) => { const v = VX ? p['m:' + kk] : kk === 'iLIS' ? p.best : p['b:' + kk]; return Number.isFinite(v) ? vmfmt(kk, v) : ''; });
-      const row = [p.gene, p.id, p.acc || '', p.c ? `C${p.c}` : '', ...vals, p.contacts, ...(ONE ? [] : [p.pass, p.preds.length]), p.spn.qC, p.spn.qL, p.spn.pC, p.spn.pL, kbTxt, `${base}#/${sp.id}/${P.key}/${p.id}${scopeQ}`];
+      const spn = p.spn || modelSpans(p.bm, p.id);
+      const row = [p.gene, p.id, p.acc || '', p.c ? `C${p.c}` : '', ...vals, p.contacts, ...(ONE ? [] : [p.pass, p.preds.length]), spn.qC, spn.qL, spn.pC, spn.pL, kbTxt, `${base}#/${sp.id}/${P.key}/${p.id}${scopeQ}`];
       lines.push(row.map(csvEsc).join(','));
     }
     const stem = `atlas_${sp.id}_${P.gene}_interactors`.replace(/[^\w.-]+/g, '_');
@@ -5283,8 +5503,8 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     let fitted = false;   // once the layout settles, zoom so every node and label fits the box (the zoom stays free afterwards)
     sim.on('end', () => { if (fitted) return; fitted = true;
       const xs = nodes.map((d) => d.x), ys = nodes.map((d) => d.y);
-      const x0 = Math.min(...xs) - 48, x1 = Math.max(...xs) + 48, y0 = Math.min(...ys) - 34, y1 = Math.max(...ys) + 24;
-      const s = Math.min(1, 0.96 * Math.min(W / (x1 - x0), H / (y1 - y0)));
+      const x0 = Math.min(...xs) - 72, x1 = Math.max(...xs) + 72, y0 = Math.min(...ys) - 42, y1 = Math.max(...ys) + 32;
+      const s = Math.min(1, 0.94 * Math.min(W / Math.max(1, x1 - x0), H / Math.max(1, y1 - y0)));
       svg.transition().duration(450).call(zoom.transform, d3.zoomIdentity.translate(W / 2 - s * (x0 + x1) / 2, H / 2 - s * (y0 + y1) / 2).scale(s)); });
     svgExport($('#net-x'), `atlas_${P.gene}_network`, () => $('svg', netBox));
   }
@@ -5294,8 +5514,8 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
   ATLAS_STATE = {
     view: 'protein',
     clusteringReady: () => M != null,
-    structureReady: () => S.state === 'none' || (S.state === 'ready' && (!P.acc || S.domains !== undefined)),
-    isReady: () => M != null && (S.state === 'none' || (S.state === 'ready' && (!P.acc || S.domains !== undefined))),
+    structureReady: () => S.state === 'none' || S.state === 'deferred' || (S.state === 'ready' && (!P.acc || S.domains !== undefined)),
+    isReady: () => M != null && (S.state === 'none' || S.state === 'deferred' || (S.state === 'ready' && (!P.acc || S.domains !== undefined))),
     queryRegion: (rq, opts = {}) => {
       if (opts && opts.mark) setRes(rq);
       const rv = parseRes(rq), ev = evalRegion(rv, clustered() ? sitesOf() : []);
@@ -5324,19 +5544,19 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
           partners: st.partners.map((x) => ({ key: x.key, gene: gname(x.key), bestILIS: +x.best.toFixed(3) }))
         })),
         activeRegionQuery: RESQ ? ATLAS_STATE.queryRegion(resLabel(RESV)) : null,
-        partners: lastTableList.map((p) => ({
+        partners: lastTableList.map((p) => { const spn = p.spn || modelSpans(p.bm, p.id); return {
           key: p.id, gene: p.gene, acc: p.acc || '', cluster: p.c ? `C${p.c}` : null,
           bestILIS: +p.best.toFixed(3), iLISA: Number.isFinite(p.ilisaBest) ? +p.ilisaBest.toFixed(1) : null,
           ipTM: Number.isFinite(p.iptmBest) ? +p.iptmBest.toFixed(2) : null,
-          queryCLIRCount: p.contacts, queryCLIRRanges: p.spn.qC, queryLIRRanges: p.spn.qL,
-          partnerCLIRRanges: p.spn.pC, partnerLIRRanges: p.spn.pL,
+          queryCLIRCount: p.contacts, queryCLIRRanges: spn.qC, queryLIRRanges: spn.qL,
+          partnerCLIRRanges: spn.pC, partnerLIRRanges: spn.pL,
           modelsPast10: p.pass, modelsTotal: p.preds.length, pairHash: `#/${sp.id}/${P.key}/${p.id}${scopeQ}`
-        }))
+        }; })
       };
     }
   };
   const firstClip = cluster();
-  Promise.race([firstClip.catch(() => {}), new Promise((r) => setTimeout(r, 320))]).then(() => { if (!gone()) { loadStructure(); startHomo(); } });
+  Promise.race([firstClip.catch(() => {}), new Promise((r) => setTimeout(r, 320))]).then(() => { if (!gone()) { if (P.acc) loadDomains(); startHomo(); } });
   { const card = $('#c-orth'); let started = false; const start = () => { if (!started) { started = true; orthInit(); } };   // the orthologs (other species' indexes and bundles) load when the card nears the viewport
     if (card) { new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) start(); }, { rootMargin: '300px' }).observe(card); } }
   // Paralogs (data/para: the Alliance of Genome Resources' paralogy, DIOPT-based, build/paralogs_alliance.py; PANTHER's for the other species, build/homology_panther.py): this species' genes
@@ -5346,6 +5566,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
   async function paraInit() {
     const sub = $('#para-sub'), host = $('#para-body'), low = $('#para-low'); if (!host) return;
     if (!PARA) { let man = null, sh = null, E = null;
+      if (sub) sub.textContent = 'Loading paralogs…';
       try { [man, sh] = await Promise.all([paraMan(), paraShard(sp.id, P.key)]); } catch (e) { man = null; }
       if (gone()) return;
       if (!man || !(man.species || []).includes(sp.id)) { const ls = ((man && man.species) || []).map((id) => { const r = (REG.species || []).find((x) => x.id === id), l = r ? r.label : id; return /^[A-Z][a-z]+$/.test(l) ? l.toLowerCase() : l; });
@@ -5364,10 +5585,10 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     sub.innerHTML = PARA.pan ? `${esc(sp.reg.label)} genes related to ${esc(P.gene)} by duplication, the most recent duplication first: <a href="https://www.pantherdb.org" target="_blank" rel="noopener">PANTHER</a> paralogs (gene trees, release ${esc(pm.release || '')}, ${esc(pm.license || 'CC BY 4.0')}). Shared partners: predicted partners of both at Moderate+ confidence${B.setId ? ' in this scope' : ''}.`
       : `${esc(sp.reg.label)} genes related to ${esc(P.gene)} by duplication, closest first: <a href="https://www.alliancegenome.org" target="_blank" rel="noopener">Alliance of Genome Resources</a> paralogy (DIOPT, release ${esc((PARA.man.release || []).join(', '))}, ${esc(PARA.man.license || 'CC BY 4.0')}). Shared partners: predicted partners of both at Moderate+ confidence${B.setId ? ' in this scope' : ''}.`;
     if (!rows.length) { host.innerHTML = `<p class="muted" style="margin:6px 0 0">${all.length ? `No high- or moderate-confidence paralogs of ${esc(P.gene)}; tick “low-confidence paralogs too” for ${fmtInt(nLow)} more.` : `No paralogs of ${esc(P.gene)} in the ${PARA.pan ? 'PANTHER' : 'Alliance'} set.`}</p>`; return; }
-    const CONFW = ['low', 'moderate', 'high'];
-    host.innerHTML = `<div class="tbl-wrap"><table class="pt compact para-tbl${PARA.pan ? ' para-pan' : ''}"><thead><tr><th>Paralog</th>${PARA.pan ? '<th title="the duplication lies on this branch of PANTHER’s species tree, from the older clade to the younger one; ND: not determined">Duplicated between</th><th title="the PANTHER family both genes belong to">Family</th>' : '<th class="num" title="identical residues over the aligned length">Identity</th><th class="num" title="similar residues over the aligned length">Similarity</th><th class="num">Aligned</th><th class="num" title="how many of the Alliance\'s prediction methods call the pair">Methods</th><th>Confidence</th>'}<th class="num">Shared partners${tipQ(`Partners of both proteins past 10% FPR: the number both have, of ${P.gene}'s ${fmtInt(PARA.mine.size)} and the paralog's own count; the link draws them.`)}</th><th class="num" title="the two proteins as a predicted Moderate+ pair: its best iLIS">As a pair</th></tr></thead><tbody>`
+    const CONFW = ['Low', 'Moderate', 'High'];
+    host.innerHTML = `<div class="tbl-wrap"><table class="pt compact para-tbl${PARA.pan ? ' para-pan' : ''}"><thead><tr><th>Paralog</th>${PARA.pan ? '<th title="the duplication lies on this branch of PANTHER’s species tree, from the older clade to the younger one; ND: not determined">Duplicated between</th><th title="the PANTHER family both genes belong to">Family</th>' : '<th class="num sep-r" title="identical residues over the aligned length">Identity</th><th class="num" title="similar residues over the aligned length">Similarity</th><th class="num">Aligned</th><th class="num sep-r" title="how many of the Alliance\'s prediction methods call the pair">Methods</th><th class="c">Confidence</th>'}<th class="num">Shared partners${tipQ(`Partners of both proteins at Moderate+ confidence: the number both have, of ${P.gene}'s ${fmtInt(PARA.mine.size)} and the paralog's own count; the link draws them.`)}</th><th class="num" title="the two proteins as a predicted Moderate+ pair: its best iLIS">As a pair</th></tr></thead><tbody>`
       + rows.map((x) => `<tr${x.conf ? '' : ' class="para-low"'}><td>${x.r ? `<a href="#/${sp.id}/${esc(x.k2)}">${esc(x.r.gene)}</a>${x.r.name ? ` <span class="muted">${esc(short(x.r.name))}</span>` : ''}` : `${esc(x.k2)} <span class="muted">not in the Atlas index</span>`}</td>`
-        + (PARA.pan ? `<td>${esc(x.from)} → ${esc(x.to)}</td><td><a href="https://www.pantherdb.org/panther/family.do?clsAccession=${encodeURIComponent(x.fam)}" target="_blank" rel="noopener">${esc(x.fam)}</a></td>` : `<td class="num">${x.id}%</td><td class="num">${x.sim}%</td><td class="num">${fmtInt(x.len)} aa</td><td class="num">${x.meth}</td><td>${CONFW[x.conf]}</td>`)
+        + (PARA.pan ? `<td>${esc(x.from)} → ${esc(x.to)}</td><td><a href="https://www.pantherdb.org/panther/family.do?clsAccession=${encodeURIComponent(x.fam)}" target="_blank" rel="noopener">${esc(x.fam)}</a></td>` : `<td class="num sep-r">${x.id}%</td><td class="num">${x.sim}%</td><td class="num">${fmtInt(x.len)} aa</td><td class="num sep-r">${x.meth}</td><td class="c">${CONFW[x.conf]}</td>`)
         + `<td class="num">${x.shared == null ? '–' : x.shared ? `<a href="#/network/${sp.id}?ids=${encodeURIComponent(`${P.key},${x.k2}`)}&add=link&hops=1&cut=10" title="draw ${esc(P.gene)}, ${esc(x.r.gene)} and the partners they share">${fmtInt(x.shared)}</a> <span class="muted">of ${fmtInt(PARA.mine.size)} · ${fmtInt(x.theirs)}</span>` : `0 <span class="muted">of ${fmtInt(PARA.mine.size)} · ${fmtInt(x.theirs)}</span>`}</td>`
         + `<td class="num">${x.pair != null ? `<a href="#/${sp.id}/${esc(P.key)}/${esc(x.k2)}"><span class="para-ilis">iLIS </span>${x.pair.toFixed(3)}</a>` : '–'}</td></tr>`).join('') + '</tbody></table></div>'
       + '<div class="plot" id="para-wrap"></div><div class="legend" id="para-key"></div><div id="para-sites"></div><div id="para-aln"></div>';
@@ -5378,12 +5599,19 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
   // half or more of its aligned contact residues, so an underlined residue is contacted there by that paralog's predictions.
   // The paralogs listed in the table (the first 6 in the Atlas index) load on the first click.
   const paraSt = (k) => { if (!PALN.st.has(k)) PALN.st.set(k, orthLoad({ sp2: sp.id, key2: k, reg2: sp.reg, redraw: () => { if (PALN.trk) drawOrth(PCFG); } }).catch(() => null)); return PALN.st.get(k); };
-  async function paraLoad() {   // the paralogs listed (the first 6 in the Atlas index): predictions, cLIP, sequence; then the plot
-    const rows = (PARA.shown || []).filter((x) => x.r).slice(0, 6), host = $('#para-wrap'), tok = (PALN.ltok = (PALN.ltok || 0) + 1); if (!host) return;
+  let paraLimit = 2;
+  async function paraLoad() {   // auto-load first 2 paralogs to bound scroll fan-out; user can expand up to 6 on click
+    const allRows = (PARA.shown || []).filter((x) => x.r).slice(0, 6), rows = allRows.slice(0, paraLimit), host = $('#para-wrap'), tok = (PALN.ltok = (PALN.ltok || 0) + 1); if (!host) return;
     if (!rows.length) { PALN.trk = []; host.innerHTML = ''; $('#para-key').innerHTML = ''; return; }
     if (!PALN.trk) host.innerHTML = `<p class="muted">Clustering the predictions of ${fmtInt(rows.length)} paralog${rows.length === 1 ? '' : 's'}…</p>`;
+    await ensureAlign().catch(() => {});
     const sts = await Promise.all(rows.map((x) => paraSt(x.k2))); if (gone() || tok !== PALN.ltok) return;   // a newer list (the low-confidence box) wins
     PALN.trk = sts.filter(Boolean); drawOrth(PCFG);
+    if (allRows.length > paraLimit && !$('#para-more')) {
+      const btn = el(`<button type="button" class="more" id="para-more" style="margin-top:6px">Load all ${fmtInt(allRows.length)} paralogs (${fmtInt(allRows.length - paraLimit)} more)</button>`);
+      btn.onclick = () => { paraLimit = 6; btn.remove(); paraLoad(); };
+      $('#para-key').after(btn);
+    }
   }
   function paraSitesOf() {   // this protein's sites: the residues where a cluster is the most frequent, in runs (gaps of up to 3 joined), as in drawOrth
     const FQ = orthFreq(M, allOn() ? null : ACTIVE), L = M.plen, siteOf = (r) => (r >= 1 && r <= L && FQ.tot[r] ? FQ.dom(r) : 0);   // the clusters shown, as the plot
@@ -5407,11 +5635,14 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     if (PALN.akey === akey && out.querySelector('.orth-aln')) return;   // already drawn for this site, cutoff and list
     const tok = ++PALN.tok; PALN.akey = '';
     out.innerHTML = `<p class="muted">Aligning ${fmtInt(rows.length)} paralog${rows.length === 1 ? '' : 's'} and clustering their predictions…</p>`;
-    const sts = await Promise.all(rows.map(async (x) => { if (!PALN.st.has(x.k2)) paraSt(x.k2);
-      const st = await PALN.st.get(x.k2); if (st && !st.m[cut]) { try { await orthCluster(st); } catch (e) { return null; } } return st; }));
+    const [sts] = await Promise.all([
+      Promise.all(rows.map(async (x) => { if (!PALN.st.has(x.k2)) paraSt(x.k2);
+        const st = await PALN.st.get(x.k2); if (st && !st.m[cut]) { try { await orthCluster(st); } catch (e) { return null; } } return st; })),
+      ensureAlign().catch(() => {})
+    ]);
     if (gone() || tok !== PALN.tok || c !== PALN.c) return;
     const { sites, siteOf } = paraSitesOf(), T = [], miss = [];
-    sts.forEach((st, n) => { if (!st || !st.seq2) { miss.push(rows[n].r.gene); return; } if (st.al == null) st.al = ALIGN.align(qSeq, st.seq2) || false; if (!st.al) { miss.push(rows[n].r.gene); return; }
+    sts.forEach((st, n) => { if (!st || !st.seq2) { miss.push(rows[n].r.gene); return; } if (st.al == null) st.al = (window.ALIGN ? ALIGN.align(qSeq, st.seq2) : null) || false; if (!st.al) { miss.push(rows[n].r.gene); return; }
       const m2 = st.m[cut], F2 = orthFreq(m2, null), inv = new Map(), byS = new Array(F2.L + 2);
       for (let i = 0; i < st.al.map.length; i++) if (st.al.map[i] != null) inv.set(st.al.map[i], i + 1);
       m2.fingerprints.forEach((f) => { const cnt = new Map(); let k = 0;
@@ -5491,7 +5722,7 @@ const no3dWhy = (B, p, AX) => { const ru = p && p.bm && B.runs && B.runs.get(p.b
   if (ru && ru.ds === 'flypredictome' && !fpUrl(B, ru.id)) return '3D coordinates and PAE for this batch will open in LIVIA once added to the FlyPredictome server';
   if (ru && ORTHO_DS[ru.ds] && !fpUrl(B, ru.id)) return '3D coordinates and PAE for this batch will open in LIVIA once added to the FlyPredictome Ortholog Interactome server (sequences can be exported via ↓ Export in the meantime)';
   if (ru && archOf(ru.ds)) return predPass(p.preds || [], p.bm.run) ? 'the Atlas has no archive address for this run' : `below the Moderate cutoff (iLIS < ${CUT[10]}): the Atlas opens this screen's models only for pairs past it`;
-  return AX ? 'no AFDB model the Atlas indexes for this pair (indexed past the 10% FPR cutoff)' : 'the models of this screen are not available to the Atlas'; };
+  return AX ? 'no AFDB model the Atlas indexes for this pair (indexed at Moderate+ confidence)' : 'the models of this screen are not available to the Atlas'; };
 const fpPage = (B, rid) => { const ru = B && B.runs && B.runs.get(rid); return ru && ORTHO_DS[ru.ds] ? "LIVIA's ortholog page" : "LIVIA's FlyPredictome page"; };
 const fpLink = (B, rid) => { const u = fpUrl(B, rid); return u ? ` <a class="fp-open" href="${esc(u)}" target="_blank" rel="noopener" title="this run in ${fpPage(B, rid)}, read from FlyPredictome">Open in LIVIA ↗</a>` : ''; };
 // Why a run has no structure in LIVIA, said where a link would be.
@@ -5529,9 +5760,9 @@ function pairSources(sp, P, O, part, consOnly) {
     const ru = d.models ? runSettings(d) : '', li = d.license || ''; if (ru && !r.run.includes(ru)) r.run.push(ru); if (li && !r.lic.includes(li)) r.lic.push(li); byRef.set(sc.text, r); }
   const rows = [...byRef.values()].map(({ d, sc, n, rep, run, lic }) => { const o = { n, rep };   // settings and licenses listed once each, every distinct one
     return `<tr><td class="ref" data-l="Reference">${sc.text}${sc.url ? ` <a href="${esc(sc.url)}" target="_blank" rel="noopener">${esc(sc.url.replace(/^https?:\/\/(doi\.org\/)?/, sc.k ? 'doi:' : ''))} ↗</a>` : ''}</td>
-      <td class="n" data-l="Models of this pair">${o.n ? fmtInt(o.n) : ''}${o.rep ? `${o.n ? ' ' : ''}<span class="muted">${o.n ? '+ ' : ''}${fmtInt(o.rep)} repeat${o.rep === 1 ? '' : 's'}${o.n ? '' : ', not counted'}</span>` : ''}</td><td data-l="Run settings">${run.length ? run.join('<br>') : '<span class="muted">–</span>'}</td><td data-l="Data license">${esc(lic.length ? lic.join(', ') : 'not stated')}</td></tr>`; }).join('');
+      <td class="n sep-r" data-l="Models of this pair">${o.n ? fmtInt(o.n) : ''}${o.rep ? `${o.n ? ' ' : ''}<span class="muted">${o.n ? '+ ' : ''}${fmtInt(o.rep)} repeat${o.rep === 1 ? '' : 's'}${o.n ? '' : ', not counted'}</span>` : ''}</td><td data-l="Run settings">${run.length ? run.join('<br>') : '<span class="muted">–</span>'}</td><td data-l="Data license">${esc(lic.length ? lic.join(', ') : 'not stated')}</td></tr>`; }).join('');
   const html = `<div class="card" id="c-psrc"><div class="card-head"><h2>Prediction sources</h2><span class="muted">the datasets that folded ${esc(P.gene)} with ${esc(O.gene)}${consOnly ? ' (constructs only)' : ''}</span></div>
-    <div class="tbl-wrap"><table class="pt psrc-tbl"><thead><tr><th>Reference</th><th class="n">Models of this pair</th><th>Run settings</th><th>Data license</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="tbl-wrap"><table class="pt psrc-tbl"><thead><tr><th>Reference</th><th class="n sep-r">Models of this pair</th><th>Run settings</th><th>Data license</th></tr></thead><tbody>${rows}</tbody></table></div>
     <p class="muted" style="margin:10px 0 0;font-size:13.5px">Scores computed with lis.py (<a href="https://github.com/flyark/AFM-LIS" target="_blank" rel="noopener">AFM-LIS</a>): ${LIVIA_SRC[1]} <a href="https://doi.org/${REF.livia[1]}" target="_blank" rel="noopener">doi:${REF.livia[1]} ↗</a></p></div>`;
   const refs = $('#c-refs'); if (refs) refs.insertAdjacentHTML('afterend', html); else app.insertAdjacentHTML('beforeend', html);
 }
@@ -5549,27 +5780,35 @@ async function pairRefs(sp, P, O, gone) {
   app.insertAdjacentHTML('beforeend', `<div class="card" id="c-refs"><div class="card-head"><h2>Reported interactions <span class="muted">BioGRID ${esc(K.release)}</span></h2>
     <a class="btn" href="https://thebiogrid.org/" target="_blank" rel="noopener">BioGRID ↗</a></div>
     <p class="muted" style="margin:2px 0 10px">Publications that BioGRID lists for ${esc(P.gene)} and ${esc(O.gene)}: a reported interaction, not a validation of this prediction.</p>
-    ${rows.length ? `<div class="tbl-wrap"><table class="pt ref-tbl"><thead><tr><th>Evidence</th><th>Publication</th><th>Title</th><th>Authors</th><th class="n">Year</th></tr></thead><tbody>${rows.map(([ty, x]) =>
-      `<tr data-ref="${esc(x)}"${rows.length > 25 && rows.indexOf(rows.find((z) => z[1] === x)) >= 25 ? ' hidden' : ''}><td>${ty}</td><td>${link(x)}</td><td class="t muted">…</td><td class="a"></td><td class="n y"></td></tr>`).join('')}</tbody></table></div>
+    ${rows.length ? `<div class="tbl-wrap"><table class="pt ref-tbl"><thead><tr><th>Evidence</th><th>Publication</th><th>Title</th><th>Authors</th><th class="n">Year</th></tr></thead><tbody>${rows.map(([ty, x], idx) =>
+      `<tr data-ref="${esc(x)}"${rows.length > 25 && idx >= 25 ? ' hidden' : ''}><td>${ty}</td><td>${link(x)}</td><td class="t muted">…</td><td class="a"></td><td class="n y"></td></tr>`).join('')}</tbody></table></div>
       ${rows.length > 25 ? `<div class="pager"><button class="more" type="button" id="refs-all">show all ${fmtInt(rows.length)}</button></div>` : ''}`
       : `<p class="muted">${fmtInt(ph + ge)} publication${ph + ge === 1 ? '' : 's'}; this page's file does not list them. Search the pair on BioGRID.</p>`}</div>`);
   const all = $('#refs-all'); if (all) all.onclick = () => { app.querySelectorAll('#c-refs tr[hidden]').forEach((t) => { t.hidden = false; }); all.remove(); };
-  const ids = [...new Set(rows.map(([, x]) => x).filter((x) => x.startsWith('PUBMED:')).map((x) => x.slice(7)))];
-  for (let i = 0; i < ids.length; i += 150) {   // NCBI E-utilities esummary: title, first author, year
-    let d; try { d = await (await fetch(`https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&id=${ids.slice(i, i + 150).join(',')}`)).json(); } catch (e) { d = null; }
+  const loadRefMeta = async () => {
+    const ids = [...new Set(rows.map(([, x]) => x).filter((x) => x.startsWith('PUBMED:')).map((x) => x.slice(7)))];
+    for (let i = 0; i < ids.length; i += 150) {   // NCBI E-utilities esummary: title, first author, year
+      let d; try { d = await (await fetch(`https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&id=${ids.slice(i, i + 150).join(',')}`)).json(); } catch (e) { d = null; }
+      if (gone()) return;
+      for (const tr of app.querySelectorAll('#c-refs tr[data-ref^="PUBMED:"]')) { const r = d && d.result && d.result[tr.dataset.ref.slice(7)]; if (!r && d) continue;
+        tr.querySelector('.t').textContent = r ? r.title || '' : ''; tr.querySelector('.t').classList.remove('muted');
+        if (r) { const au = r.authors || []; tr.querySelector('.a').textContent = au.length ? au[0].name + (au.length > 1 ? ' et al.' : '') : ''; tr.querySelector('.y').textContent = (r.pubdate || '').slice(0, 4); } }
+    }
+    const dois = [...new Set(rows.map(([, x]) => x).filter((x) => x.startsWith('DOI:')).map((x) => x.slice(4)))].slice(0, 60);   // Crossref for rows BioGRID lists by DOI only (preprints)
+    const cr = new Map(await Promise.all(dois.map((v) => fetch(`https://api.crossref.org/works/${encodeURIComponent(v)}`).then((r) => (r.ok ? r.json() : null)).then((j) => [v, j && j.message], () => [v, null]))));
     if (gone()) return;
-    for (const tr of app.querySelectorAll('#c-refs tr[data-ref^="PUBMED:"]')) { const r = d && d.result && d.result[tr.dataset.ref.slice(7)]; if (!r && d) continue;
-      tr.querySelector('.t').textContent = r ? r.title || '' : ''; tr.querySelector('.t').classList.remove('muted');
-      if (r) { const au = r.authors || []; tr.querySelector('.a').textContent = au.length ? au[0].name + (au.length > 1 ? ' et al.' : '') : ''; tr.querySelector('.y').textContent = (r.pubdate || '').slice(0, 4); } }
+    for (const tr of app.querySelectorAll('#c-refs tr[data-ref^="DOI:"]')) { const m = cr.get(tr.dataset.ref.slice(4)); if (!m) continue;
+      tr.querySelector('.t').textContent = new DOMParser().parseFromString((m.title || [])[0] || '', 'text/html').body.textContent.trim(); tr.querySelector('.t').classList.remove('muted');
+      const au = m.author || [], a0 = au[0]; tr.querySelector('.a').textContent = a0 ? (a0.family ? `${a0.family} ${(a0.given || '').split(/[\s-]+/).filter(Boolean).map((g) => g[0]).join('')}`.trim() : a0.name || '') + (au.length > 1 ? ' et al.' : '') : '';
+      tr.querySelector('.y').textContent = String((((m.issued || {})['date-parts'] || [[]])[0] || [])[0] || ''); }
+    for (const td of app.querySelectorAll('#c-refs td.t.muted')) td.textContent = '';
+  };
+  const refCard = $('#c-refs');
+  if (rows.length && refCard) {
+    let refStarted = false;
+    const ioRef = new IntersectionObserver((es) => { if (!refStarted && es.some((e) => e.isIntersecting)) { refStarted = true; ioRef.disconnect(); loadRefMeta(); } }, { rootMargin: '250px' });
+    ioRef.observe(refCard);
   }
-  const dois = [...new Set(rows.map(([, x]) => x).filter((x) => x.startsWith('DOI:')).map((x) => x.slice(4)))].slice(0, 60);   // Crossref for rows BioGRID lists by DOI only (preprints)
-  const cr = new Map(await Promise.all(dois.map((v) => fetch(`https://api.crossref.org/works/${encodeURIComponent(v)}`).then((r) => (r.ok ? r.json() : null)).then((j) => [v, j && j.message], () => [v, null]))));
-  if (gone()) return;
-  for (const tr of app.querySelectorAll('#c-refs tr[data-ref^="DOI:"]')) { const m = cr.get(tr.dataset.ref.slice(4)); if (!m) continue;
-    tr.querySelector('.t').textContent = new DOMParser().parseFromString((m.title || [])[0] || '', 'text/html').body.textContent.trim(); tr.querySelector('.t').classList.remove('muted');
-    const au = m.author || [], a0 = au[0]; tr.querySelector('.a').textContent = a0 ? (a0.family ? `${a0.family} ${(a0.given || '').split(/[\s-]+/).filter(Boolean).map((g) => g[0]).join('')}`.trim() : a0.name || '') + (au.length > 1 ? ' et al.' : '') : '';
-    tr.querySelector('.y').textContent = String((((m.issued || {})['date-parts'] || [[]])[0] || [])[0] || ''); }
-  for (const td of app.querySelectorAll('#c-refs td.t.muted')) td.textContent = '';
 }
 const kbTip0 = (K, ph, ge) => `reported in BioGRID ${K.release}: ${[ph ? `physical, ${ph} publication${ph === 1 ? '' : 's'}` : '', ge ? `genetic, ${ge} publication${ge === 1 ? '' : 's'}` : ''].filter(Boolean).join('; ')}`;
 // The pair's orthologs and paralogs (the author, 2026-10-18): whether the same pair is predicted between the two proteins' orthologs in
@@ -5582,24 +5821,28 @@ function pairHomologs(sp, P, O, gen, own) {
   once('#c-xpara', () => pairPara(sp, P, O, gen));
 }
 const xCell = (E, TP, a, b) => { if (a.i === b.i) return { st: 'self' };
-  const e = (E.adj.get(a.i) || new Map()).get(b.i); if (e && e.best >= CUT[10]) return { st: 'pred', v: e.best };
+  const e = E instanceof Map ? E.get(`${Math.min(a.i, b.i)},${Math.max(a.i, b.i)}`) : (E.adj.get(a.i) || new Map()).get(b.i);
+  if (e && e.best >= CUT[10]) return { st: 'pred', v: e.best };
   if (!TP) return { st: 'none' }; if (!TP.has(a.i, b.i)) return { st: 'never' };
   return { st: 'below', v: TP.score ? Math.min(TP.score(a.i, b.i), CUT[10] - 0.001) : NaN, exact: false }; };   // below the cutoff whatever the index's 1-byte rounding, as in the network's matrix
 const xSay = (c) => (c.st === 'pred' ? `best iLIS ${c.v.toFixed(3)}, ${bandLabel[bandOf(c.v)]}` : c.st === 'below' ? `folded, below cutoff${Number.isFinite(c.v) ? ` (best iLIS ≈${c.v.toFixed(2)})` : ''}`
   : c.st === 'never' ? 'no prediction available' : c.st === 'none' ? 'below cutoff (this species has no index of tested pairs, so folded and not folded look alike)' : c.st === 'self' ? 'the same protein' : '');
-const xHeat = (v) => { const t = Math.max(0, Math.min(1, (v - CUT[10]) / (0.85 - CUT[10]))); return `background:${d3.interpolateBlues(0.35 + 0.65 * t)};color:${t > 0.3 ? '#fff' : 'var(--ink)'}`; };   // the network matrix's Blues above the 10% FPR cut (HEATCS0), so a pair has one color on both
-async function xBest(spY, As, Bs) {   // the best of every pair between the two lists (rows of spY's index): past 10% FPR, else folded, else never folded
+const xHeat = (v) => { const t = Math.max(0, Math.min(1, (v - CUT[10]) / (0.85 - CUT[10]))); return `background:${d3.interpolateBlues(0.35 + 0.65 * t)};color:${t > 0.3 ? '#fff' : 'var(--ink)'}`; };   // the network matrix's Blues above the Moderate cutoff (HEATCS0), so a pair has one color on both
+async function xBest(spY, As, Bs) {   // the best of every pair between the two lists (rows of spY's index): Moderate+, else folded, else never folded
   const combos = []; for (const a of As) for (const b of Bs) if (a.i !== b.i) combos.push([a, b]);
   if (!combos.length) return { st: 'self', n: 0, a: As[0], b: Bs[0] };
-  const E = await edges(spY, ''), rank = { pred: 3, below: 2, never: 1, none: 1 }; let top = null;
-  const TP = combos.some(([a, b]) => xCell(E, null, a, b).st === 'pred') ? null : await testedLookup(spY, combos.map(([a, b]) => [a.i, b.i]));   // the index of tested pairs only when nothing is past the cutoff
+  const ij = combos.map(([a, b]) => [a.i, b.i]);
+  const E = await edgesFor(spY, ij), rank = { pred: 3, below: 2, never: 1, none: 1 }; let top = null;
+  const TP = combos.some(([a, b]) => xCell(E, null, a, b).st === 'pred') ? null : await testedLookup(spY, ij);   // the index of tested pairs only when nothing is past the cutoff
   for (const [a, b] of combos) { const c = xCell(E, TP, a, b), r = rank[c.st] || 0, t = top ? rank[top.st] : -1;
     if (r > t || (r === t && (c.v || 0) > (top.v || 0))) top = { ...c, a, b }; }
   const alt = combos.map(([a, b]) => ({ ...xCell(E, TP, a, b), a, b }));   // every ortholog pair, for the row's list when there are several
   if (top.st === 'none') {   // no index of tested pairs (Mus musculus, rat, PANTHER's species): the orthologs' own predictions say folded (with its exact iLIS) or never folded
     let all = true; const seen = new Map();
-    for (const a of [...new Set(combos.map(([x]) => x))].slice(0, 6)) { let B2 = null; try { B2 = await merged(spY, a); } catch (e) { all = false; continue; }
-      for (const [x, b] of combos) { if (x !== a) continue; const p = (B2.partners || []).find((y) => y.id === b.key && !y.rep); if (p && Number.isFinite(p.best) && (!seen.has('v') || p.best > seen.get('v').v)) seen.set('v', { st: p.best >= CUT[10] ? 'pred' : 'below', v: p.best, exact: true, a, b }); } }
+    const uniqA = [...new Set(combos.map(([x]) => x))].slice(0, 6);
+    const loadedA = await Promise.all(uniqA.map((a) => merged(spY, a).catch(() => { all = false; return null; })));
+    uniqA.forEach((a, idx) => { const B2 = loadedA[idx]; if (!B2) return;
+      for (const [x, b] of combos) { if (x !== a) continue; const p = (B2.partners || []).find((y) => y.id === b.key && !y.rep); if (p && Number.isFinite(p.best) && (!seen.has('v') || p.best > seen.get('v').v)) seen.set('v', { st: p.best >= CUT[10] ? 'pred' : 'below', v: p.best, exact: true, a, b }); } });
     if (seen.has('v')) top = seen.get('v'); else if (all && new Set(combos.map(([x]) => x)).size <= 6) top = { ...top, st: 'never' }; }   // the first six orthologs' files at most; past that, no claim of never folded
   else if (top.st === 'below' && top.exact === false) { try { const B2 = await merged(spY, top.a), p = (B2.partners || []).find((y) => y.id === top.b.key && !y.rep); if (p && Number.isFinite(p.best)) top = { ...top, v: Math.min(p.best, CUT[10] - 0.001), exact: true }; } catch (e) { /* the index's rounded score stays */ } }   // the exact iLIS from the ortholog's own predictions
   return { ...top, n: combos.length, alt };
@@ -5607,9 +5850,11 @@ async function xBest(spY, As, Bs) {   // the best of every pair between the two 
 // BioGRID between two lists of proteins (rows of sp's index): the pair with the most publications, from the first list's shards
 // (each shard holds every pair of its proteins) → { ph, ge, release, a, b } (ph = ge = 0: not reported), or null (no records)
 async function xKB(sp, As, Bs) {
-  if (!(sp.manifest.files || {}).biogridShards) return null;
+  const S = (sp.manifest.files || {}).biogridShards; if (!S) return null;
+  const ks = [...new Set(As.map((a) => a.i % S))];
+  const loaded = new Map(await Promise.all(ks.map(async (k) => [k, await reportedOf(sp, k).catch(() => null)])));
   let top = { ph: 0, ge: 0, release: '' };
-  for (const a of As) { const K = await reportedOf(sp, a.i); if (!K) return null; top.release = K.release;
+  for (const a of As) { const K = loaded.get(a.i % S); if (!K) return null; top.release = K.release;
     for (const b of Bs) { if (a.i === b.i) continue; const ph = K.pubs(a.i, b.i), ge = K.gen(a.i, b.i); if (ph + ge > top.ph + top.ge) top = { ph, ge, release: K.release, a, b }; } }
   return top;
 }
@@ -5667,7 +5912,7 @@ async function pairOrth(sp, P, O, gen, own) {
 }
 async function pairPara(sp, P, O, gen) {
   const sub = $('#xpara-sub'), body = $('#xpara-body'); if (!sub) return;
-  const man = await paraMan(); if (stale(gen)) return;
+  const [man] = await Promise.all([paraMan(), ensureD3()]); if (stale(gen)) return;
   if (!man || !(man.species || []).includes(sp.id)) { sub.textContent = `No paralog table for ${sp.reg.label}.`; return; }
   const pan = ((man.panther || {}).species || []).includes(sp.id), [sa, sb] = await Promise.all([paraShard(sp.id, P.key), paraShard(sp.id, O.key)]); if (stale(gen)) return;
   const rel = new Map(), MAXF = 60;   // a family past 60 members is cut there, closest first
@@ -5679,7 +5924,8 @@ async function pairPara(sp, P, O, gen) {
   const RA = fam(P, sa), RB = fam(O, sb), src = pan ? 'PANTHER (gene trees)' : 'the Alliance of Genome Resources (DIOPT, moderate and high confidence)';
   if (RA.length < 2 && RB.length < 2) { sub.textContent = `Neither ${P.gene} nor ${O.gene} has a paralog among the ${spLow(sp.reg.label)} Atlas proteins in ${src}.`; return; }
   sub.textContent = 'Reading the predictions…';
-  let E, TP; try { [E, TP] = await Promise.all([edges(sp, ''), testedLookup(sp, RA.flatMap((a) => RB.filter((b) => a.i !== b.i).map((b) => [a.i, b.i])))]); } catch (e) { sub.textContent = `The predictions did not load (${e.message}).`; return; }
+  const ij = RA.flatMap((a) => RB.filter((b) => a.i !== b.i).map((b) => [a.i, b.i]));
+  let E, TP; try { [E, TP] = await Promise.all([edgesFor(sp, ij), testedLookup(sp, ij)]); } catch (e) { sub.textContent = `The predictions did not load (${e.message}).`; return; }
   if (stale(gen)) return;
   const M = RA.map((a) => RB.map((b) => xCell(E, TP, a, b))), U = new Map();
   RA.forEach((a, i) => RB.forEach((b, j) => { if (M[i][j].st !== 'self') U.set(a.i < b.i ? `${a.i},${b.i}` : `${b.i},${a.i}`, M[i][j].st); }));   // a pair in both families' rows counts once
@@ -5698,16 +5944,20 @@ async function pairPara(sp, P, O, gen) {
     body.innerHTML = `<div class="xsum">${fmtInt(cnt('pred'))} of ${fmtInt(U.size)} Moderate+ pair${plS(U.size)}${TP ? ` · ${fmtInt(cnt('below'))} folded below it · ${fmtInt(cnt('never'))} with no prediction available` : ''}${RA.length >= MAXF || RB.length >= MAXF ? ` · families cut at ${MAXF}` : ''}</div>`
       + `<div class="tbl-wrap xpara-wrap"><table class="xpara"><thead><tr><th></th>${ci.map((j) => `<th class="xh">${head(RB[j], j, 'var(--partner-t)')}</th>`).join('')}</tr></thead><tbody>`
       + ri.map((i) => `<tr><th class="xr">${head(RA[i], i, 'var(--query-t)')}</th>${ci.map((j) => cell(i, j)).join('')}</tr>`).join('') + '</tbody></table></div>'
-      + `<div class="legend" style="margin-top:8px"><span><i class="x-ramp" style="background:linear-gradient(90deg,${[0, 0.25, 0.5, 0.75, 1].map((t) => d3.interpolateBlues(0.35 + 0.65 * t)).join(',')})"></i>best iLIS, ${CUT[10]} (10% FPR) to 0.85, as in the network matrix</span>${TP ? '<span><i class="x-below"></i>folded, below cutoff</span><span><i class="x-never"></i>no prediction available</span>' : '<span><i class="x-none"></i>below cutoff (folded or not: no index of tested pairs here)</span>'}<span><i class="x-cur-k"></i>this pair</span>${M.some((r) => r.some((c) => c.st === 'self')) ? '<span><i class="x-self"></i>the same protein</span>' : ''}${KB && KB.n ? `<span>reported in BioGRID ${esc(KB.release)}: <i class="xk-k xk-p"></i>physical <i class="xk-k xk-g"></i>genetic <i class="xk-k xk-pg"></i>both${kbCut ? ` (${kbCut})` : ''}</span>` : KB ? `<span class="muted">none of these pairs is reported in BioGRID ${esc(KB.release)}${kbCut ? ` (${kbCut})` : ''}</span>` : KB === null ? '<span class="muted">no BioGRID records for this species</span>' : ''}</div>`
+      + `<div class="legend" style="margin-top:8px"><span><i class="x-ramp" style="background:linear-gradient(90deg,${[0, 0.25, 0.5, 0.75, 1].map((t) => d3.interpolateBlues(0.35 + 0.65 * t)).join(',')})"></i>best iLIS, ${CUT[10]} (Moderate cutoff) to 0.85, as in the network matrix</span>${TP ? '<span><i class="x-below"></i>folded, below cutoff</span><span><i class="x-never"></i>no prediction available</span>' : '<span><i class="x-none"></i>below cutoff (folded or not: no index of tested pairs here)</span>'}<span><i class="x-cur-k"></i>this pair</span>${M.some((r) => r.some((c) => c.st === 'self')) ? '<span><i class="x-self"></i>the same protein</span>' : ''}${KB && KB.n ? `<span>reported in BioGRID ${esc(KB.release)}: <i class="xk-k xk-p"></i>physical <i class="xk-k xk-g"></i>genetic <i class="xk-k xk-pg"></i>both${kbCut ? ` (${kbCut})` : ''}</span>` : KB ? `<span class="muted">none of these pairs is reported in BioGRID ${esc(KB.release)}${kbCut ? ` (${kbCut})` : ''}</span>` : KB === null ? '<span class="muted">no BioGRID records for this species</span>' : ''}</div>`
       + (hid ? `<div class="pager"><button type="button" class="more" id="xpara-all">${all ? 'Show only the rows and columns with a Moderate+ pair' : `Show all ${RA.length} × ${RB.length}`}</button></div>` : '');
     const b = $('#xpara-all'); if (b) b.onclick = () => { all = !all; render(); };
   };
   render();
-  // BioGRID: each pair is in both proteins' shards, so read the shorter side's (rows or columns), at most 24 of them
-  if (!(sp.manifest.files || {}).biogridShards) { KB = null; render(); return; }
+  // BioGRID: each pair is in both proteins' shards, so read the shorter side's (rows or columns), at most 24 of them, in parallel
+  const S = (sp.manifest.files || {}).biogridShards;
+  if (!S) { KB = null; render(); return; }
   const byRow = RA.length <= RB.length, L = (byRow ? RA : RB).slice(0, 24); kbCut = (byRow ? RA : RB).length > 24 ? `first 24 ${byRow ? 'rows' : 'columns'}` : 0;
   const G = RA.map(() => RB.map(() => null)); let n = 0, release = '';
-  for (let x = 0; x < L.length; x++) { let K; try { K = await reportedOf(sp, L[x].i); } catch (e) { K = null; } if (stale(gen)) return; if (!K) continue; release = K.release;
+  const ks = [...new Set(L.map((r) => r.i % S))];
+  const loadedK = new Map(await Promise.all(ks.map(async (k) => [k, await reportedOf(sp, k).catch(() => null)])));
+  if (stale(gen)) return;
+  for (let x = 0; x < L.length; x++) { const K = loadedK.get(L[x].i % S); if (!K) continue; release = K.release;
     for (let y = 0; y < (byRow ? RB : RA).length; y++) { const i = byRow ? x : y, j = byRow ? y : x, a = RA[i], b = RB[j]; if (a.i === b.i) continue;
       const ph = K.pubs(a.i, b.i), ge = K.gen(a.i, b.i); if (ph + ge) { G[i][j] = { ph, ge, release: K.release }; n++; } } }
   KB = Object.assign(G, { n, release }); render();
@@ -5779,7 +6029,7 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
     <div class="card"><div class="card-head"><h2>Ranked models</h2></div><div class="muted card-note note-lines" style="margin-bottom:8px"><div>${scope ? `Every model in ${esc(label)}` : 'Every model of every screen'}${consPreds.length && !consOnly ? ' (constructs on request, below)' : ''}; click one to show its interaction residues</div>
       <div><span class="nl-k">Rank</span> every model of this table in one order, by iLIS, best first${consPreds.length && !consOnly ? ' (constructs ranked among themselves)' : ''}</div>${hasModel ? '<div><span class="nl-k">Model</span> which of AlphaFold-Multimer\'s five trained models (1–5) made the prediction; the same number in two runs is the same model</div>' : ''}${part.preds.some((p) => p.rep) ? '<div><span class="nl-k">Repeat</span> the same two sequences folded again: listed, not counted</div>' : ''}
       <div><span class="nl-k">Colors</span> the confidence tier each score passes, by its own metric's benchmarked cutoffs (listed on the About page) · actifpTM* is approximate</div></div><div class="legend" style="margin:0 0 10px">
-        ${[1, 5, 10, 0].map((f) => `<span><i style="background:${BAND[f]}"></i>${f ? tierName(f) : 'below cutoff'}</span>`).join('')}</div>
+        ${[1, 5, 10, 0].map((f) => `<span><i style="background:${BAND[f]}"></i>${f ? tierName(f) : 'Below cutoff'}</span>`).join('')}</div>
       <div class="tbl-wrap"><table class="pt models"><thead>
         <tr><th rowspan="2">Source</th><th rowspan="2" class="c" title="opens the run in LIVIA, its structures and PAE read from FlyPredictome">Structure</th><th rowspan="2" class="c" title="Every model of this table in one order, by iLIS, best first; the predictor's own rank label is in each row's tooltip">Rank</th>${hasModel ? '<th rowspan="2" class="c" title="which of AlphaFold-Multimer\'s five trained models (1–5) made the prediction">Model</th>' : ''}<th rowspan="2" class="c">Confidence</th><th rowspan="2" class="n">iLIS</th>
           <th rowspan="2" class="n">iLISA</th><th rowspan="2" class="n">ipTM</th><th rowspan="2" class="n">LIS</th><th rowspan="2" class="n">cLIS</th><th rowspan="2" class="n">ipSAE</th><th rowspan="2" class="n" title="lis.py's approximation of actifpTM (About)">actifpTM*</th><th rowspan="2" class="n" data-pdq>pDockQ</th><th rowspan="2" class="n" data-pdq>LIpDockQ</th><th rowspan="2" class="n" data-pdq>pDockQ2</th><th rowspan="2" class="n" data-pdq>LIpDockQ2</th>
@@ -5792,7 +6042,7 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
       <div class="pager"><button class="more" type="button" id="models-pdq" aria-expanded="false">Show pDockQ, LIpDockQ, pDockQ2 and LIpDockQ2</button>${fold ? `<button class="more" type="button" id="models-more" aria-expanded="false">Show the ${fmtInt(nBelow)} model${nBelow === 1 ? '' : 's'} below ${tierName(CUTP)} cutoff (iLIS ${CUT[CUTP]})</button>` : ''}${consPreds.length && !consOnly ? `<button class="more" type="button" id="models-cons" aria-expanded="false">Show the ${fmtInt(consPreds.length)} construct model${consPreds.length === 1 ? '' : 's'} (not counted)</button>` : ''}</div></div>
     <div class="card" id="c-mono"><div class="card-head"><div><h2>Interaction residues in 3D</h2><div class="muted">each protein as predicted alone in the AlphaFold Database, so the two are shown apart, not docked</div></div></div>
       <div class="mbar" id="mono-bar"></div>
-      <div class="mono-grid">${[['q', P], ['p', O]].map(([k, R]) => `<div class="mono"><div class="mono-head" id="mono-${k}-head"></div><div class="viewer3d"><iframe id="mono-${k}" title="3D structure of ${esc(R.gene)}"></iframe><div class="v3d-msg" id="mono-${k}-msg">The AlphaFold DB model of ${esc(R.gene)} loads when this card comes into view.</div></div></div>`).join('')}</div>
+      <div class="mono-grid">${[['q', P], ['p', O]].map(([k, R]) => `<div class="mono"><div class="mono-head" id="mono-${k}-head"></div><div class="viewer3d"><iframe id="mono-${k}" sandbox="allow-scripts allow-downloads" title="3D structure of ${esc(R.gene)}"></iframe><div class="v3d-msg" id="mono-${k}-msg">The AlphaFold DB model of ${esc(R.gene)} loads when this card comes into view.</div></div></div>`).join('')}</div>
       <div class="legend" id="mono-key" style="margin-top:8px"></div>
       <div class="mono-dl" id="mono-dl"><span class="muted">Download</span>${[['q', P], ['p', O]].map(([k, R]) => `<span class="mono-dl-p"><b style="color:var(--${k === 'q' ? 'query' : 'partner'}-t)">${esc(R.gene)}</b><button type="button" class="more" data-dl="${k}" disabled>model (.cif)</button><button type="button" class="more" data-dl="${k}-cxc" disabled title="a ChimeraX script that opens this AlphaFold DB model and colors it as shown here">ChimeraX script (.cxc)</button></span>`).join('')}</div></div>
     <div class="card" id="c-pair-res"><div class="card-head"><h2>Interaction residues</h2><div class="controls" style="margin:0"><label class="xt" title="mark a residue, range (10-19), comma-separated spans or motif on ${esc(P.gene)}">${esc(P.gene)} res <input type="text" id="pair-res-a" placeholder="10-19 or motif" spellcheck="false" autocomplete="off" style="width:124px" value="${esc(hasResQ(parseRes(hqP.get('resA'))) ? resLabel(parseRes(hqP.get('resA'))) : '')}"></label><label class="xt" title="mark a residue, range (10-19), comma-separated spans or motif on ${esc(O.gene)}">${esc(O.gene)} res <input type="text" id="pair-res-b" placeholder="10-19 or motif" spellcheck="false" autocomplete="off" style="width:124px" value="${esc(hasResQ(parseRes(hqP.get('resB'))) ? resLabel(parseRes(hqP.get('resB'))) : '')}"></label><select id="model-pick" aria-label="Model" style="font:13px var(--sans);padding:5px 8px;border:1px solid var(--line);border-radius:7px">${rowsP.map((p, i) =>
@@ -6071,13 +6321,20 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
     L.push('', 'view', '# save figure.png transparentBackground true');
     return L.join('\n') + '\n';
   }
+  function postMonoMsg(f, payload) {
+    if (!f || !f.contentWindow) return;
+    if (typeof _postToFrame === 'function') { _postToFrame(f, payload); return; }
+    const sb = f.getAttribute && f.getAttribute('sandbox');
+    const target = sb != null && !/\ballow-same-origin\b/.test(sb) ? '*' : (/^https?:$/i.test(location.protocol) ? location.origin : '*');
+    try { f.contentWindow.postMessage(payload, target); } catch (_e) {}
+  }
   function monoSend(s) {   // LIVIA's color message (applyColorsToMolstarFrame), the interaction residues' cartoon thicker: a short stretch on a thin loop shows without atoms (the author, 2026-10-16)
     const f = document.getElementById(s.frame); if (!f || !f.contentWindow) return;
     const mvs = buildMvsJson(monoComps(s), 'mmcif'), hot = new Set(MONO.mode === 'lir' && !(MONO.complete && !MONO.gray) ? (['faint', 'clir'].includes(MONO.shade) ? palCols(s).slice(1) : palCols(s)) : []);
     const walk = (n) => { if (!n || typeof n !== 'object') return;
       if (n.kind === 'representation' && n.params && n.params.type === 'cartoon' && (n.children || []).some((c) => c.kind === 'color' && hot.has(c.params.color))) n.params.size_factor = MONO_THICK;
       (n.children || []).forEach(walk); };
-    walk(mvs.root); f.contentWindow.postMessage({ type: 'updateColors', mvsStr: JSON.stringify(mvs) }, '*');
+    walk(mvs.root); postMonoMsg(f, { type: 'updateColors', mvsStr: JSON.stringify(mvs) });
   }
   function monoRecolor(s) { monoHead(s); if (s.shown && s.ready) monoSend(s); }
   async function monoSibling(s) {   // the gene's other entries with a model: the one that lines up best with the folded sequence (by length when it is not read yet)
@@ -6089,21 +6346,29 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
       .sort((a, b) => b.covered - a.covered || Math.abs(a.len - L0) - Math.abs(b.len - L0));
     return ts && c[0].covered < 0.8 * Math.min(ts.length, c[0].seq.length) ? null : c[0];   // the bar monoMap places residues by
   }
+  const MONO_EXTRA_HEAD = '<style>body:not(.mono-ctl) .msp-layout-right { display: none !important; } body:not(.mono-ctl) .msp-layout-standard .msp-layout-main { top: 0 !important; right: 0 !important; bottom: 0 !important; left: 0 !important; } body.mono-ctl .msp-layout-right { display: block !important; } .msp-viewport-controls { display: block !important; }</style>'
+    + '<script>(function(){window.addEventListener("message",function(ev){if(ev.source!==window.parent||!ev.data||typeof ev.data!=="object")return;'
+    + 'var v=window._viewer,pl=v&&v.plugin;if(!pl)return;'
+    + 'if(ev.data.type==="setMonoControls"&&!window.__liviaMonoCtlSub){window.__liviaMonoShim=true;window.__liviaMonoCtlSub=true;try{var sy=function(){document.body.classList.toggle("mono-ctl",!!(pl.layout&&pl.layout.state&&pl.layout.state.showControls));};pl.layout.setProps({showControls:!!ev.data.show});pl.layout.events.updated.subscribe(sy);sy();}catch(_e){}}'
+    + 'else if(ev.data.type==="resizeAndResetCamera"&&(!window.__liviaMonoCtlSub||window.__liviaMonoShim)){try{if(pl.canvas3d&&pl.canvas3d.handleResize)pl.canvas3d.handleResize();if(ev.data.resetCamera!==false&&pl.managers&&pl.managers.camera&&pl.managers.camera.reset)pl.managers.camera.reset();}catch(_e2){}}'
+    + '});})();</script>';
   async function monoLoad(s) {
+    if (s.loading || s.shown) return;
+    s.loading = true;
     const R = s.R;
-    if (!R.acc) { monoMsg(s, `No UniProt accession for ${esc(R.gene)}, so there is no AlphaFold DB model to show.`); return; }
+    if (!R.acc) { s.loading = false; monoMsg(s, `No UniProt accession for ${esc(R.gene)}, so there is no AlphaFold DB model to show.`); return; }
     monoMsg(s, `Loading the AlphaFold DB model of ${esc(R.gene)}…`);
-    try { await liviaReady(); } catch (e) { if (!stale(gen)) monoMsg(s, esc(e.message)); return; }
-    let e = await afdbEntry(R.acc); if (stale(gen)) return; s.alt = null;
+    try { await liviaReady(); } catch (e) { s.loading = false; if (!stale(gen)) monoMsg(s, esc(e.message)); return; }
+    let e = await afdbEntry(R.acc); if (stale(gen)) { s.loading = false; return; } s.alt = null;
     if (!e && !['construct', 'other species'].includes(R.status)) {   // as on the protein page: another UniProt entry of the gene (an isoform or fragment entry) with a model stands in, its residues placed by alignment
       monoMsg(s, `No AlphaFold DB model for ${esc(R.acc)}. Looking for a model of another UniProt entry of ${esc(R.gene)}…`);
-      const alt = await monoSibling(s); if (stale(gen)) return;
+      const alt = await monoSibling(s); if (stale(gen)) { s.loading = false; return; }
       if (alt) { e = alt.entry; s.alt = alt; } }
-    if (e && e.failed) { monoMsg(s, `The AlphaFold DB model of ${esc(R.acc)} could not be loaded (no answer from alphafold.ebi.ac.uk). Reload the page to try again.`); return; }
-    if (!e) { monoMsg(s, `No AlphaFold DB model for ${esc(R.acc)}${(R.clen || R.len) > 2700 ? ' (the database has none for proteins longer than 2,700 residues)' : ''}.`); return; }
+    if (e && e.failed) { s.loading = false; monoMsg(s, `The AlphaFold DB model of ${esc(R.acc)} could not be loaded (no answer from alphafold.ebi.ac.uk). Reload the page to try again.`); return; }
+    if (!e) { s.loading = false; monoMsg(s, `No AlphaFold DB model for ${esc(R.acc)}${(R.clen || R.len) > 2700 ? ' (the database has none for proteins longer than 2,700 residues)' : ''}.`); return; }
     if (!CIFS.has(e.cifUrl)) CIFS.set(e.cifUrl, fetch(e.cifUrl).then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.text(); }));
-    let text; try { text = await CIFS.get(e.cifUrl); } catch (err) { CIFS.delete(e.cifUrl); if (!stale(gen)) monoMsg(s, 'The AlphaFold DB model could not be downloaded.'); return; }
-    if (stale(gen)) return;
+    let text; try { text = await CIFS.get(e.cifUrl); } catch (err) { CIFS.delete(e.cifUrl); s.loading = false; if (!stale(gen)) monoMsg(s, 'The AlphaFold DB model could not be downloaded.'); return; }
+    if (stale(gen)) { s.loading = false; return; }
     s.entry = e; s.plddt = parseBfactorsPerResidue(text, 'cif'); monoMap(s); monoHead(s);
     app.querySelectorAll(`#mono-dl [data-dl="${s.k}"], #mono-dl [data-dl="${s.k}-cxc"]`).forEach((b) => { b.disabled = false; });
     domainsOf(s.alt ? s.alt.acc : R.acc, e.seq).then((d) => { if (stale(gen)) return; s.doms = [...(d || [])].sort((x, y) => x.start - y.start).map((x, j) => ({ ...x, idx: j + 1, col: DOM3D_COLORS[j % DOM3D_COLORS.length] })); monoRecolor(s); if (MONO.mode === 'dom') monoKey(); }).catch(() => { s.doms = []; });   // D1, D2 … per protein, as on the protein page
@@ -6113,8 +6378,7 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
       if (stale(gen) || !f) { window.removeEventListener('message', onReady); return; }
       if (ev.source !== f.contentWindow) return;
       window.removeEventListener('message', onReady); s.ready = true;
-      try { const w = f.contentWindow, pl = w._viewer.plugin, sync = () => w.document.body.classList.toggle('mono-ctl', !!pl.layout.state.showControls);   // LIVIA keeps Mol*'s panel by the parent page's width; in this narrow frame it opens only from the wrench button
-        pl.layout.setProps({ showControls: false }); pl.layout.events.updated.subscribe(sync); sync(); } catch (err) {}
+      postMonoMsg(f, { type: 'setMonoControls', show: false });   // narrow frame: controls start collapsed via postMessage (sandbox-safe)
       monoSend(s);   // always: the page was built without the thicker interaction cartoon
       const flushFocus = () => {
         if (s.pendingFocus && s.entry && s.mapOK && typeof focusMolstarResidue === 'function') {
@@ -6125,16 +6389,16 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
         }
         return false;
       };
-      const fit = () => { try { const pl = f.contentWindow._viewer.plugin; if (pl.canvas3d) pl.canvas3d.handleResize(); if (!flushFocus()) pl.managers.camera.reset(); } catch (err) {} };   // the camera was framed while the panel's room was still there, so it came up zoomed in until Reset Zoom (the author, 2026-10-18)
-      setTimeout(fit, 400); setTimeout(() => { if (!s.pendingFocus) fit(); }, 1500);
-      let rt = 0, w0 = 0; new ResizeObserver(([en]) => { const w = Math.round(en.contentRect.width); if (!w || Math.abs(w - w0) < 8) return; w0 = w; clearTimeout(rt); rt = setTimeout(fit, 300); }).observe(f); };   // the frame resized (a window resized, a tab opened in the background): framed again
+      const fit = () => { const focused = flushFocus(); postMonoMsg(f, { type: 'resizeAndResetCamera', resetCamera: !focused }); };
+      requestAnimationFrame(() => requestAnimationFrame(fit));
+      let rt = 0, w0 = 0; new ResizeObserver(([en]) => { const w = Math.round(en.contentRect.width); if (!w || Math.abs(w - w0) < 8) return; w0 = w; clearTimeout(rt); rt = setTimeout(fit, 180); }).observe(f); };   // the frame resized: framed again
     window.addEventListener('message', onReady);
     // A narrow panel: LIVIA's page hides Mol*'s viewport buttons and controls panel there but keeps the panel's room, at the right or,
     // in Mol*'s portrait layout (a half-width window), at the bottom with the structure in a 75 px strip.
     // The buttons come back (screenshot, settings, reset, full screen); the panel shows only while the wrench has it open (mono-ctl).
-    const page = buildMolstarPage(text, 'mmcif', comps, LIVIA).replace('</head>', '<style>body:not(.mono-ctl) .msp-layout-right { display: none !important; } body:not(.mono-ctl) .msp-layout-standard .msp-layout-main { top: 0 !important; right: 0 !important; bottom: 0 !important; left: 0 !important; } body.mono-ctl .msp-layout-right { display: block !important; } .msp-viewport-controls { display: block !important; }</style></head>');
+    const page = buildSafeMolstarPage(text, 'mmcif', comps, MONO_EXTRA_HEAD);
     const url = URL.createObjectURL(new Blob([page], { type: 'text/html' })); MONO_URLS.push(url);
-    $(`#${s.frame}`).src = url; s.shown = true; monoMsg(s, '');
+    $(`#${s.frame}`).src = url; s.shown = true; s.loading = false; monoMsg(s, '');
   }
   $('#iface')._onIface = (T) => { MONO.T = T; renderPairResLook(); for (const s of [MS.q, MS.p]) { if (s.entry) monoMap(s); monoRecolor(s); } };   // a model selected (a Ranked models row or the menu): both structures follow it
   let _monoHov = '';
@@ -6167,7 +6431,7 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
     const sr = onModel(s, r);
     if (sr) focusMolstarResidue(s.frame, 'A', sr);
   };
-  { const io = new IntersectionObserver((ents) => { if (ents.some((x) => x.isIntersecting)) { io.disconnect(); monoLoad(MS.q); monoLoad(MS.p); } }, { rootMargin: '300px' }); io.observe($('#c-mono')); }   // a load-on-click button went unnoticed (the author, 2026-10-16)
+  { const io = new IntersectionObserver((ents) => { if (ents.some((x) => x.isIntersecting)) { io.disconnect(); monoLoad(MS.q); monoLoad(MS.p); } }, { rootMargin: '0px' }); io.observe($('#c-mono')); }   // a load-on-click button went unnoticed (the author, 2026-10-16)
   app.querySelectorAll('#mono-dl [data-dl]').forEach((b) => b.onclick = async () => {   // each AlphaFold DB model as read, and its own ChimeraX script (the author, 2026-10-16: one script per protein)
     const save = (text, name, type) => { const u = URL.createObjectURL(new Blob([text], { type })), a = document.createElement('a'); a.href = u; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); };
     const [k, kind] = b.dataset.dl.split('-'), s = MS[k]; if (!s.entry) return;
@@ -6236,10 +6500,10 @@ async function viewSpecies(spId) {
 }
 
 /* ── virus page: one virus of the viral dataset, whose proteins were folded all against all. Its network (every protein
-   a node, pairs past the cutoff as edges colored by FPR band, a ring for a predicted homodimer), its pairs and its proteins.
+   a node, pairs past the cutoff as edges colored by confidence tier, a ring for a predicted homodimer), its pairs and its proteins.
    Reads only the species index and edge list on the site. ───────────────────────────────────────────────────────── */
 async function viewVirus(spId, taxid) {
-  const gen = ROUTE, sp = await species(spId), v = (sp.viruses || []).find((x) => String(x.taxid) === String(taxid));
+  const gen = ROUTE, [sp] = await Promise.all([species(spId), ensureD3()]), v = (sp.viruses || []).find((x) => String(x.taxid) === String(taxid));
   if (stale(gen)) return;
   if (!v) {   // a species taxid (NCBI): its strain here, or the list of them
     const kin = (sp.viruses || []).filter((x) => x.lineage.some((t) => String(t) === String(taxid)));   // any NCBI taxon between the family and the virus
@@ -6297,8 +6561,8 @@ async function viewVirus(spId, taxid) {
     <div class="card" id="vm-card"><div class="card-head"><div><h2>Pairs as a matrix</h2><div class="muted" id="vm-note"></div></div><div class="controls" style="margin:0"><label class="ctl" title="the matrix shows every pair on one scale; this filter is its own, apart from the network's cutoff">Show <select id="vm-show"><option value="all">every pair</option><option value="10">Moderate+ (iLIS ≥ ${CUT[10]})</option><option value="5">High+ (iLIS ≥ ${CUT[5]})</option><option value="1">Very high (iLIS ≥ ${CUT[1]})</option></select></label><label class="ctl">Colors <select id="vm-cs">${['Viridis', 'Blues', 'YlGnBu', 'Reds', 'Grays', 'Cividis'].map((k) => `<option>${k}</option>`).join('')}</select></label></div></div>
       <div id="vm-comm" class="hm-comm" hidden></div><div id="vm-heat" style="width:100%"></div><div class="legend" id="vm-key"></div></div>
     <div class="card"><div class="card-head"><h2>Pairs <span class="muted" id="vp-note"></span></h2><div class="controls" style="margin:0"><label class="ctl" title="list each protein's pair with itself as well"><input type="checkbox" id="vp-homo"> Homodimers</label><input type="search" id="vp-find" placeholder="Filter pairs" aria-label="Filter pairs by protein" style="width:170px"><button class="btn" id="vp-csv" type="button">↓ CSV</button></div></div>
-      <p class="legend-text">iLIS and ipTM are colored by the false-positive-rate band they pass, each by its own benchmarked cutoffs (every cutoff is on the About page).</p><div class="legend" style="margin:0 0 10px">
-        ${[1, 5, 10, 0].map((f) => `<span><i style="background:${BAND[f]}"></i>${f ? tierName(f) : 'below cutoff'}</span>`).join('')}<span class="muted">Click a column to sort.</span></div>
+      <p class="legend-text">iLIS and ipTM are colored by the confidence tier they pass, each by its own benchmarked cutoffs (every cutoff is on the About page) · actifpTM* is approximate.</p><div class="legend" style="margin:0 0 10px">
+        ${[1, 5, 10, 0].map((f) => `<span><i style="background:${BAND[f]}"></i>${f ? tierName(f) : 'Below cutoff'}</span>`).join('')}<span class="muted">Click a column to sort.</span></div>
       <div class="tbl-wrap"><table class="pt compact" id="vp"></table></div><div class="pager" id="vp-more"></div></div>
     <div class="card"><div class="card-head"><h2>Proteins <span class="muted">${fmtInt(v.n)}</span></h2></div><div class="tbl-wrap"><table class="pt" id="vprot"></table></div></div>`;
   let shownPairs = 60;
@@ -6308,9 +6572,9 @@ async function viewVirus(spId, taxid) {
     const P0 = all.filter((x) => x.best >= c), P = vq ? P0.filter(hit) : P0, deg = new Map(), homo = new Set();   // counts from every pair at the cutoff; the filter narrows the list only
     for (const x of P0) if (x.a === x.b) homo.add(x.a); else { deg.set(x.a, (deg.get(x.a) || 0) + 1); deg.set(x.b, (deg.get(x.b) || 0) + 1); }
     const withHomo = !!($('#vp-homo') || {}).checked, nh = P.filter((x) => x.a === x.b).length;   // homodimers listed only when asked for
-    $('#vp-note').textContent = `${fmtInt(P.length)} at ${tierName(cut)}+ (iLIS ≥ ${c}), ${fmtInt(nh)} of them homodimers${withHomo || !nh ? '' : ', not listed'}`;
+    $('#vp-note').textContent = `${fmtInt(P.length)} at ${tierPlus(cut)} (iLIS ≥ ${c}), ${fmtInt(nh)} of them homodimers${withHomo || !nh ? '' : ', not listed'}`;
     const PS = [...(withHomo ? P : P.filter((x) => x.a !== x.b))].sort((x, y) => { const d = (x.m[sortKey] ?? -Infinity) - (y.m[sortKey] ?? -Infinity); return (sortAsc ? d : -d) || y.best - x.best; });
-    $('#vp').innerHTML = `<thead><tr><th>Protein</th><th>Partner</th><th class="c" title="the pair's page: its interaction residues and every model">Residues</th><th class="c" title="the model in LIVIA, for the pairs the AlphaFold Database displays (its filter: ipSAE ≥ 0.60 and pDockQ2 ≥ 0.23)">Structure</th>${MCOL.map((k) => `<th class="n${k === sortKey ? ' sorted' + (sortAsc ? ' asc' : '') : ''}" data-k="${k}" style="cursor:pointer">${k}</th>`).join('')}</tr></thead><tbody>${PS.slice(0, shownPairs).map((x) => { const b = bandOf(x.best);
+    $('#vp').innerHTML = `<thead><tr><th>Protein</th><th>Partner</th><th class="c" title="the pair's page: its interaction residues and every model">Residues</th><th class="c" title="the model in LIVIA, for the pairs the AlphaFold Database displays (its filter: ipSAE ≥ 0.60 and pDockQ2 ≥ 0.23)">Structure</th>${MCOL.map((k) => `<th class="n${k === sortKey ? ' sorted' + (sortAsc ? ' asc' : '') : ''}" data-k="${k}"${k === 'actifpTM' ? ' title="lis.py\'s approximation of actifpTM (About)"' : ''}>${k === 'actifpTM' ? 'actifpTM*' : k}</th>`).join('')}</tr></thead><tbody>${PS.slice(0, shownPairs).map((x) => { const b = bandOf(x.best);
       return `<tr><td class="g"><a href="#/${sp.id}/${R(x.a).key}">${esc(G(x.a))}</a></td><td class="g">${x.a === x.b ? '<span class="muted" title="homodimer: the protein with itself">self</span>' : `<a href="#/${sp.id}/${R(x.b).key}">${esc(G(x.b))}</a>`}</td>
         <td class="c"><a href="${pairHref(x)}" title="the pair's page: its interaction residues and every model">view</a></td>
         <td class="c">${x.shown && x.model ? `<a href="${LIVIA}dimer.html?id=${encodeURIComponent(x.model)}" target="_blank" rel="noopener" title="${esc(x.model)} in LIVIA, from the AlphaFold Database">LIVIA ↗</a>`
@@ -6404,9 +6668,14 @@ async function viewVirus(spId, taxid) {
     VN = { disp() { Object.assign(ND, vnDisp()); circle.attr('r', rd).attr('stroke', ND.nbord ? '#17263A' : 'none'); hring.attr('r', (d) => rd(d) + 3);   // a Display option changed: restyle in place, nothing moves
       label.attr('fill', ND.lbcol).attr('stroke', ND.lbout ? 'rgba(255,255,255,0.92)' : 'none'); ecol(); relabel(d3.zoomTransform(svg.node()).k); } };
     svgExport($('#vn-x'), `atlas_virus_${v.taxid}_network`, () => $('svg', box));
-    vmatrix(nodes, all, grouped ? (d) => (big.includes(d.c) ? big.indexOf(d.c) : big.length) : () => 0, deg,
-      grouped ? big.map((c, m) => ({ short: `C${m + 1}`, name: commWord(C.m, m + 1).replace(/^./, (ch) => ch.toUpperCase()), color: commHue(m) })) : []);   // every pair of the virus, whatever the page's cutoff
+    vmArgs = [nodes, all, grouped ? (d) => (big.includes(d.c) ? big.indexOf(d.c) : big.length) : () => 0, deg,
+      grouped ? big.map((c, m) => ({ short: `C${m + 1}`, name: commWord(C.m, m + 1).replace(/^./, (ch) => ch.toUpperCase()), color: commHue(m) })) : []];
+    $('#vm-card').hidden = nodes.length < 2;
+    if (vmSeen && nodes.length >= 2) vmatrix(...vmArgs);
+    else if (nodes.length >= 2) $('#vm-note').textContent = 'Scroll here to load the full virus pair matrix.';
   }
+  let vmArgs = null, vmSeen = false;
+  if ($('#vm-card')) new IntersectionObserver((es, obs) => { if (!vmSeen && vmArgs && es.some((e) => e.isIntersecting)) { vmSeen = true; obs.disconnect(); vmatrix(...vmArgs); } }, { rootMargin: '200px' }).observe($('#vm-card'));
   // Every pair of the virus's proteins as a matrix (the diagonal: the protein with itself). The release folded every pair of a
   // virus (a few viruses miss some), so every cell but a missing pair is colored by its iLIS on one scale; rows follow the communities.
   async function vmatrix(nodes, P, grp, deg, gmeta = []) {
@@ -6440,7 +6709,7 @@ async function viewVirus(spId, taxid) {
     const [path, qs] = location.hash.split('?'), u = new URLSearchParams(qs || ''); cut === 5 ? u.delete('cut') : u.set('cut', cut); history.replaceState(null, '', `${path}${u.toString() ? '?' + u : ''}`); shownPairs = 60; draw(); };
   const commNow = bindCommCtl('vn', () => { const c = commNow(), [path, qs] = location.hash.split('?'), u = new URLSearchParams(qs || '');   // the choice goes in the link
     c.m === 'leiden' ? u.delete('cm') : u.set('cm', c.m || 'none'); c.seed ? u.set('seed', c.seed) : u.delete('seed'); history.replaceState(null, '', `${path}${u.toString() ? '?' + u : ''}`); draw(); });
-  $('#vm-cs').onchange = () => draw(); $('#vm-show').onchange = () => draw();
+  $('#vm-cs').onchange = () => { if (vmArgs) { vmSeen = true; vmatrix(...vmArgs); } }; $('#vm-show').onchange = () => { if (vmArgs) { vmSeen = true; vmatrix(...vmArgs); } };
   $('#vn-top').onchange = (e) => { topk = +e.target.value; const [path, qs] = location.hash.split('?'), u = new URLSearchParams(qs || ''); topk ? u.set('top', topk) : u.delete('top'); history.replaceState(null, '', `${path}${u.toString() ? '?' + u : ''}`); draw(); };
   $('#vp-homo').onchange = () => { shownPairs = 60; tables(); };
   $('#vp-find').oninput = () => { shownPairs = 60; tables(); };   // filter by either protein's gene, name or accession
@@ -6510,7 +6779,7 @@ function scrollPastComments(ta) {
 }
 
 async function viewNested(spId, q) {
-  const gen = ROUTE, sp = await species(spId); if (stale(gen)) return;
+  const gen = ROUTE, [sp] = await Promise.all([species(spId), ensureD3()]); if (stale(gen)) return;
   document.title = `Nested network · ${sp.reg.label} · LIVIA Atlas`;
   const S = { baits: q.get('baits') || '', ids: q.get('ids') || '', cut: [10, 5, 1].includes(+q.get('cut')) ? +q.get('cut') : 10, k: [1, 2, 3].includes(+q.get('k')) ? +q.get('k') : 2,
     rounds: [1, 2, 3].includes(+q.get('rounds')) ? +q.get('rounds') : 3, strict: q.get('strict') === '1', para: q.get('para') === '1', hidden: false, col: null,
@@ -6592,13 +6861,13 @@ async function viewNested(spId, q) {
     const kbShare = (r) => { const ids = [...res.acc].filter(([, rr]) => rr === r).map(([i]) => i); if (!K || !ids.length) return '';
       const before = new Set([...res.acc].filter(([, rr]) => rr < r).map(([i]) => i)); const n = ids.filter((i) => [...before].some((j) => K.pubs(i, j) > 0)).length; return `${fmtInt(n)} of ${fmtInt(ids.length)}`; };
     $('#ns-card').hidden = false;
-    $('#ns-rounds-t').innerHTML = `<thead><tr><th class="c tight">Round</th><th class="n sep-r" title="the network accepted before this round">m</th><th>rule</th><th class="n">tested</th><th class="n" title="candidates folded with fewer of the network than the rule needs: not tested, not negatives">cannot be judged</th><th class="n">accepted</th><th class="n" title="at least one connection, but fewer than the rule needs">hidden</th><th class="n">expected false positives</th><th class="n sep-r">cumulative</th><th title="accepted ${G} with a pair reported in BioGRID (physical) into the network before the round; the file has no low- or high-throughput flag">BioGRID support</th></tr></thead><tbody>`
+    $('#ns-rounds-t').innerHTML = `<thead><tr><th class="c tight">Round</th><th class="n sep-r" title="the network accepted before this round">m</th><th>Rule</th><th class="n">Tested</th><th class="n" title="candidates folded with fewer of the network than the rule needs: not tested, not negatives">Cannot be judged</th><th class="n">Accepted</th><th class="n" title="at least one connection, but fewer than the rule needs">Hidden</th><th class="n">Expected false positives</th><th class="n sep-r">Cumulative</th><th title="accepted ${G} with a pair reported in BioGRID (physical) into the network before the round; the file has no low- or high-throughput flag">BioGRID support</th></tr></thead><tbody>`
       + res.rounds.map((x) => `<tr><td class="c tight">${x.r}</td><td class="n sep-r">${fmtInt(x.m)}</td><td>≥ ${x.kReq} connection${x.kReq === 1 ? '' : 's'}${S.strict ? ', q ≤ 0.05' : ''}</td><td class="n">${fmtInt(x.tested)}</td><td class="n">${x.untested == null ? '<span class="muted">–</span>' : fmtInt(x.untested)}</td><td class="n"><b>${fmtInt(x.accepted)}</b></td><td class="n">${fmtInt(x.hidden)}</td><td class="n">${x.eFP.toFixed(1)}</td><td class="n sep-r">${x.cumFP.toFixed(1)}</td><td>${kbShare(x.r) || '<span class="muted">–</span>'}</td></tr>`).join('') + '</tbody>';
     $('#ns-base').innerHTML = `Random networks of this size (${fmtInt(B.ok.length)} random bait${B.ok.length === 1 ? '' : 's'} drawn from the ${G} with predictions, the same candidates and rules, 200 runs) accept ${d3.mean(base).toFixed(1)} candidates on average (95th percentile ${fmtInt(Math.ceil(d3.quantile(base, 0.95)))}); this network accepts <b>${fmtInt(nAcc)}</b>.`
       + (never ? ` ${fmtInt(never)} candidate${never === 1 ? '' : 's'} can never reach ${S.k} connection${plS(S.k)}: fewer than ${S.k} partner${plS(S.k)} folded in all.` : '')
       + (TP ? ` Every round counts only what was folded: m is how many of the network each candidate was folded with (the index of tested pairs), and a candidate folded with fewer than the rule needs cannot be judged.`
         : ` Round 1 counts only the candidates folded with a bait (from the baits’ own predictions); later rounds need the index of tested pairs, which this species does not have yet, so m there is the network’s size.`);
-    status(`${fmtInt(B.ok.length)} bait${B.ok.length === 1 ? '' : 's'} · ${fmtInt(cands.length)} candidates${fam ? ' · paralogs counted once' : ''} · ${fmtInt(nAcc)} accepted over ${res.rounds.filter((x) => x.accepted).length} round${res.rounds.filter((x) => x.accepted).length === 1 ? '' : 's'} at iLIS ${c} (${S.cut}% FPR)`
+    status(`${fmtInt(B.ok.length)} bait${B.ok.length === 1 ? '' : 's'} · ${fmtInt(cands.length)} candidates${fam ? ' · paralogs counted once' : ''} · ${fmtInt(nAcc)} accepted over ${res.rounds.filter((x) => x.accepted).length} round${res.rounds.filter((x) => x.accepted).length === 1 ? '' : 's'} at iLIS ${c} (${tierName(S.cut)})`
       + `${B.miss.length || C.miss.length ? ` · not in the Atlas index: ${esc([...B.miss, ...C.miss].slice(0, 30).join(', '))}` : ''}`);
     last = { E, K, B: B.ok, o }; drawNet(last); table();
   }
@@ -6643,8 +6912,8 @@ async function viewNested(spId, q) {
     return { i, grp: r === 0 ? 'bait' : x.hidden ? 'hidden' : `round ${r}`, r, x }; }); }
   function table() {
     $('#ns-tcard').hidden = false;
-    $('#ns-t').innerHTML = `<thead><tr><th>${G.slice(0, -1)}</th><th>group</th><th class="n">connections</th><th>supported by</th><th class="n" title="the chance of at least that many connections by chance">p</th><th class="n">q</th><th class="n" title="the chance of meeting this round's rule by chance; summed over the round's candidates it gives the expected false positives">chance of the rule</th></tr></thead><tbody>`
-      + rowsOut().filter((d) => d.grp !== 'hidden').sort((a, b) => (a.r - b.r) || ((a.x ? a.x.p : 0) - (b.x ? b.x.p : 0))).map((d) => `<tr><td class="g"><a href="#/${sp.id}/${sp.rows[d.i].key}">${esc(gname(d.i))}</a></td><td>${d.grp}</td><td class="n">${d.x ? fmtInt(d.x.n) : '–'}</td>
+    $('#ns-t').innerHTML = `<thead><tr><th>${G.slice(0, -1).replace(/^./, (ch) => ch.toUpperCase())}</th><th>Group</th><th class="n sep-r">Connections</th><th>Supported by</th><th class="n" title="the chance of at least that many connections by chance">p</th><th class="n">q</th><th class="n" title="the chance of meeting this round's rule by chance; summed over the round's candidates it gives the expected false positives">Chance of the rule</th></tr></thead><tbody>`
+      + rowsOut().filter((d) => d.grp !== 'hidden').sort((a, b) => (a.r - b.r) || ((a.x ? a.x.p : 0) - (b.x ? b.x.p : 0))).map((d) => `<tr><td class="g"><a href="#/${sp.id}/${sp.rows[d.i].key}">${esc(gname(d.i))}</a></td><td>${d.grp}</td><td class="n sep-r">${d.x ? fmtInt(d.x.n) : '–'}</td>
         <td>${d.x ? esc(d.x.sup.map(gname).slice(0, 12).join(', ')) + (d.x.sup.length > 12 ? ` +${d.x.sup.length - 12}` : '') : '<span class="muted">–</span>'}</td><td class="n">${d.x ? d.x.p.toExponential(1) : '–'}</td><td class="n">${d.x ? d.x.q.toFixed(3) : '–'}</td><td class="n">${d.x ? d.x.e.toExponential(1) : '–'}</td></tr>`).join('') + '</tbody>';
   }
   const dl = (text, name, type) => { const u = URL.createObjectURL(new Blob([/csv/.test(type) ? '\ufeff' + text : text], { type: /csv/.test(type) ? type + ';charset=utf-8' : type })), a = document.createElement('a'); a.href = u; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 3000); };   // a UTF-8 mark on CSV, so spreadsheets read en dashes and accents
@@ -6670,7 +6939,7 @@ const HEATCS0 = (k) => { const s = HEATCS(k), c0 = CUT[10] / 0.85; return [[0, '
 const HEATTICKS = { tickvals: [0, 0.1, CUT[10], 0.4, 0.6, 0.8], ticktext: ['0', '0.1', String(CUT[10]), '0.4', '0.6', '0.8'] };   // the 10% FPR cut is named in the title
 const heatNarrow = (box) => (box.clientWidth || 900) < 600;
 const heatBar = (box) => (heatNarrow(box)   // a phone: a horizontal bar under the matrix, so the cells keep the full width
-  ? { orientation: 'h', x: 0.5, xanchor: 'center', y: -0.02, yanchor: 'top', len: 0.8, thickness: 10, title: { text: `best iLIS (Moderate at ${CUT[10]})`, side: 'top' }, tickangle: 0, tickvals: [0, CUT[10], 0.8], ticktext: ['0', String(CUT[10]), '0.8'] }
+  ? { orientation: 'h', x: 0.5, xanchor: 'center', y: -0.02, yanchor: 'top', len: 0.72, thickness: 10, title: { text: `best iLIS (≥ ${CUT[10]})`, side: 'top' }, tickangle: 0, tickvals: [0, CUT[10], 0.8], ticktext: ['0', String(CUT[10]), '0.8'] }
   : { x: 1.02, xanchor: 'left', xpad: 6, thickness: 12, len: 0.7, title: { text: `best iLIS (Moderate at ${CUT[10]})`, side: 'right' }, ...HEATTICKS });
 const heatMargin = (box, comm = false) => (heatNarrow(box) ? { l: comm ? 128 : 110, r: 20, t: comm ? 128 : 110, b: 80 } : { l: comm ? 128 : 110, r: 90, t: comm ? 128 : 110, b: 20 });
 const FPRSHOW = (sel) => ({ all: 0, 10: CUT[10], 5: CUT[5], 1: CUT[1] }[sel] ?? 0);   // a matrix's own filter, apart from the network's cutoff
@@ -6847,11 +7116,11 @@ async function renderHeatMatrix(Pl, cfg) {   // shared interactive matrix with m
 }
 // Tables loaded or dropped: text files as they are; Excel workbooks read in the browser (SheetJS 0.20.3 from its own CDN, loaded on first use), each
 // sheet as tab-separated text. The sheet with the most rows is the default and the others stay one click away.
-let XLSXp = null;
-const loadXLSX = () => (window.XLSX ? Promise.resolve(window.XLSX) : (XLSXp = XLSXp || new Promise((ok, no) => {
-  const s = document.createElement('script'); s.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
-  s.onload = () => ok(window.XLSX); s.onerror = () => { XLSXp = null; no(new Error('The Excel reader did not load; save the sheet as CSV or TSV and load that.')); };
-  document.head.appendChild(s); })));
+const loadXLSX = () => loadExtScript(['https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js'], {
+  integrity: 'sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT',
+  global: 'XLSX',
+  errMsg: 'The Excel reader did not load; save the sheet as CSV or TSV and load that.'
+});
 async function readTableFile(f) {
   if (/\.(xlsx|xlsm|xls|ods)$/i.test(f.name)) {
     const X = await loadXLSX(), wb = X.read(await f.arrayBuffer(), { type: 'array' });
@@ -6884,10 +7153,16 @@ function tableInput({ card, file, sheetWrap, sheet, onText, onStatus, intercept 
   return { clear: () => { book = null; sheetWrap.hidden = true; } };
 }
 // JSZip, only when a prediction bundle is read or written (protein and pair pages, a dropped zip)
-const jszip = () => (window.JSZip ? Promise.resolve(window.JSZip) : (window.__jszipP = window.__jszipP || new Promise((ok, no) => {
-  const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'; s.onload = () => ok(window.JSZip); s.onerror = () => { window.__jszipP = null; no(new Error('The zip reader did not load.')); }; document.head.appendChild(s); })));
-const plotly = () => (window.Plotly ? Promise.resolve(window.Plotly) : (window.__plotlyP = window.__plotlyP || new Promise((ok, no) => {
-  const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js'; s.onload = () => ok(window.Plotly); s.onerror = () => no(new Error('Plotly did not load')); document.head.appendChild(s); })));
+const jszip = () => loadExtScript(['https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js', 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js'], {
+  integrity: 'sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG',
+  global: 'JSZip',
+  errMsg: 'The zip reader did not load.'
+});
+const plotly = () => loadExtScript(['https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js', 'https://unpkg.com/plotly.js-dist-min@2.35.2/plotly.min.js'], {
+  integrity: 'sha384-cCVCZkAjYNxaYKbM8lsArLznDF/SvMFr1jcZrvOpSTCa0W40ZAdLzHCEulnUa5i7',
+  global: 'Plotly',
+  errMsg: 'Plotly did not load'
+});
 // The network builder's example tables: published IP-MS hit lists (the paper's own cutoff), under CC BY 4.0
 // Example tables for the network views (data/examples/index.json): published hit lists and gene sets under CC BY or CC0,
 // each at its paper's own cutoff; a picker lists a species' examples, and the row under it cites the one chosen.
@@ -7069,7 +7344,7 @@ function chordCard(box, M, keep = false) {   // keep: the same network recolored
     q('[data-dl="csv"]').hidden = q('[data-dl="copy"]').hidden = !L.length;
     const cell = (i) => { const nn = M.nodes[i], g = gs.get(nn.g); return `<span class="cc-dot" style="background:${g ? g.color : GRAY}"></span>${esc(nn.gene)}`; };
     const links = (e) => [liviaUrl(e) && `<a href="${esc(liviaUrl(e))}" target="_blank" rel="noopener" title="this pair in LIVIA's FlyPredictome page">LIVIA ↗</a>`, `<a href="${esc(pairUrl(e))}" title="the pair page: interaction residues and every run">pair</a>`].filter(Boolean).join(' ');
-    q('.cc-pairs').innerHTML = L.length ? `<table><thead><tr><th>Protein</th><th>Protein</th><th class="n">iLIS</th><th></th></tr></thead><tbody>${L.map((e) => `<tr><td>${cell(e.a)}</td><td>${cell(e.b)}</td><td class="n">${e.w.toFixed(3)}</td><td class="lk">${links(e)}</td></tr>`).join('')}</tbody></table>` : '';
+    q('.cc-pairs').innerHTML = L.length ? `<table><thead><tr><th>Protein</th><th>Protein</th><th class="n">iLIS</th><th class="lk"></th></tr></thead><tbody>${L.map((e) => `<tr><td>${cell(e.a)}</td><td>${cell(e.b)}</td><td class="n">${e.w.toFixed(3)}</td><td class="lk">${links(e)}</td></tr>`).join('')}</tbody></table>` : '';
   }
   box.querySelectorAll('.cc-seg button').forEach((b) => b.onclick = () => { ST.view = b.dataset.v; draw(); });
   q('.cc-inside').onchange = (e) => { ST.inside = e.target.checked; draw(); };
@@ -7096,16 +7371,30 @@ const isLisHead = (h) => h.includes('name') && h.includes('iLIS');
 const firstLine = (text) => { const nl = text.indexOf('\n'); return (nl < 0 ? text : text.slice(0, nl)).replace(/\r$/, ''); };
 const asCSV = (text) => (firstLine(text).includes('\t') && !firstLine(text).includes(',') ? text.replace(/\t/g, ',') : text);   // a tab-separated identity map
 async function yoursRead(files) {   // → the lis.py tables, FASTA texts and other tables (identity maps) among the files, and each file's name, size and SHA-256
-  const out = { lis: [], fasta: [], maps: [], files: [], skipped: [] };
+  const out = { lis: [], fasta: [], maps: [], files: [], skipped: [] }, MAX_ENTRIES = 2000, MAX_BYTES = 100 * 1024 * 1024;
+  let totalBytes = 0;
   const take = (name, text) => {
+    totalBytes += text.length * 2;
+    if (totalBytes > MAX_BYTES) throw new Error('Uploaded files exceed the 100 MB in-browser limit.');
     if (FASTA_RE.test(name) || /^\s*>/.test(text)) { out.fasta.push(text); return; }
     const t = asCSV(text), h = (parseCSV(firstLine(t))[0] || []).map((x) => x.trim());
     if (isLisHead(h)) out.lis.push({ file: name, text: t }); else if (/\.(csv|tsv|txt)$/i.test(name) && h.length >= 2) out.maps.push({ file: name, text: t }); else out.skipped.push(name); };
   for (const f of files) {
+    if (f.size > MAX_BYTES) throw new Error(`${f.name} exceeds the 100 MB in-browser limit.`);
     const buf = await f.arrayBuffer(); out.files.push({ name: f.name, bytes: buf.byteLength, sha256: hexOf(await crypto.subtle.digest('SHA-256', buf)) });
-    if (/\.zip$/i.test(f.name)) { const z = await (await jszip()).loadAsync(buf);
-      for (const [n, e] of Object.entries(z.files)) if (!e.dir && !/(^|\/)(__MACOSX|\.)/.test(n) && (FASTA_RE.test(n) || /\.(csv|tsv|txt)$/i.test(n))) take(n, await e.async('string')); }
-    else take(f.name, new TextDecoder().decode(buf)); }
+    if (/\.zip$/i.test(f.name)) {
+      const z = await (await jszip()).loadAsync(buf), entries = Object.entries(z.files);
+      if (entries.length > MAX_ENTRIES) throw new Error(`${f.name} holds more than ${fmtInt(MAX_ENTRIES)} entries.`);
+      for (const [n, e] of entries) {
+        if (e.dir || /(^|\/)(__MACOSX|\.)/.test(n) || !(FASTA_RE.test(n) || /\.(csv|tsv|txt)$/i.test(n))) continue;
+        const unc = e._data && e._data.uncompressedSize;
+        if (unc && totalBytes + unc > MAX_BYTES) throw new Error(`${f.name} expands past the 100 MB in-browser limit.`);
+        const u8 = await e.async('uint8array');
+        if (totalBytes + u8.byteLength > MAX_BYTES) throw new Error(`${f.name} expands past the 100 MB in-browser limit.`);
+        take(n, new TextDecoder().decode(u8));
+      }
+    } else take(f.name, new TextDecoder().decode(buf));
+  }
   return out;
 }
 function yoursPairs(lis) {   // → pairs by their two names (best model kept) and, per name, the predictions naming it (up to 50)
@@ -7234,9 +7523,10 @@ async function viewPairs(spId, q) {
   app.innerHTML = `<div class="crumbs"><a href="#/">Atlas</a> / <a href="#/${sp.id}">${esc(sp.reg.label)}</a> / <a href="${esc(location.hash)}">Pairs</a></div>
     <div class="dshead"><h1>Search pairs</h1><div class="pname">${esc(sp.reg.label)} · your pairs, each with its best iLIS over every model and screen</div></div>
     <div class="card" id="pr-in"><div class="card-head"><div><h2>Pairs</h2><div class="muted">two proteins per line: gene symbols, UniProt accessions${byKey ? ', FlyBase IDs, CG numbers' : ''} or older names, separated by a space, comma, tab or × · or a table with two name columns (a network CSV of the Atlas reads as is) · or drop a file on this card</div></div></div>
-      <textarea class="ids" id="pr-ids" rows="5" spellcheck="false" placeholder="one pair per line, e.g.&#10;${byKey ? 'yki sd&#10;wts mats' : 'TP53 MDM2&#10;BRCA1 BARD1'}">${esc(qtext)}</textarea>
+      <textarea class="ids" id="pr-ids" rows="5" spellcheck="false" aria-label="Pairs to search, two protein names per line" placeholder="one pair per line, e.g.&#10;${byKey ? 'yki sd&#10;wts mats' : 'TP53 MDM2&#10;BRCA1 BARD1'}">${esc(qtext)}</textarea>
       <div class="muted" style="margin:4px 0 0;font-size:13px">Or try: <a href="#" id="pr-eg"></a></div>
       <div class="controls" style="margin-top:8px"><button class="btn primary" id="pr-go" type="button" title="look up every pair (⌘ or Ctrl-Enter in the box)">Search</button>
+        <button class="btn" id="pr-ex-btn" type="button" title="fill the box with example pairs for this species and search">Load example</button>
         <button class="btn" id="pr-filebtn" type="button" title="a table or a list of pairs: txt, csv, tsv or Excel; you can also drop the file on this card">Load a file</button><button class="btn" id="pr-clear" type="button" title="empty the box and the results"${qtext ? '' : ' hidden'}>Clear</button><input type="file" id="pr-file" accept="${FILE_ACCEPT}" hidden>
         <label class="ctl" id="pr-sheet-wrap" hidden>Sheet <select id="pr-sheet"></select></label>
         <label class="ctl" title="the species whose screens are searched; switching keeps your pairs">Species <select id="pr-sp">${((REG && REG.species) || []).map((x) => `<option value="${x.id}"${x.id === sp.id ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
@@ -7244,13 +7534,36 @@ async function viewPairs(spId, q) {
     <div class="card" id="pr-out" hidden><div class="card-head"><h2>Results</h2><div class="controls" style="margin:0"><button class="btn" id="pr-csv" type="button" title="every row below as a table, with each pair's page">↓ CSV</button><button class="btn" id="pr-link" type="button" title="a link that opens this search">Copy link</button><a class="btn" id="pr-net" href="#" title="the network of every protein found, only these proteins">Draw as a network</a></div></div>
       <div class="nw-stats" id="pr-stats"></div><div class="miss" id="pr-miss" hidden></div>
       <div class="tbl-wrap"><table class="pt" id="pr-t"></table></div></div>`;
-  const eg = byKey ? [['yki', 'sd'], ['wts', 'mats'], ['hpo', 'sav']] : sp.id === 'human' ? [['TP53', 'MDM2'], ['BRCA1', 'BARD1'], ['CTNNB1', 'APC']] : null;
-  const egEl = $('#pr-eg'), showEg = (P) => { egEl.textContent = P.map((p) => p.join(' × ')).join(', '); egEl.onclick = (e) => { e.preventDefault(); $('#pr-ids').value = P.map((p) => p.join(' ')).join('\n'); go(); }; };
-  if (eg) showEg(eg);
-  else { egEl.parentElement.hidden = true;   // another species: the proteins with the most partners, each with its strongest one
-    edges(sp).then((E) => { if (stale(gen)) return; const P = [];
-      for (const r of [...sp.rows].sort((a, b) => b.pos10 - a.pos10).slice(0, 3)) { const m = E.adj.get(r.i); if (!m) continue; const [j] = [...m].sort((x, y) => y[1].best - x[1].best)[0]; P.push([r.gene, sp.rows[j].gene]); }
-      if (P.length) { showEg(P); egEl.parentElement.hidden = false; } }).catch(() => {}); }
+  const PAIR_EG = {
+    fly: [['yki', 'sd'], ['wts', 'mats'], ['hpo', 'sav']],
+    human: [['TP53', 'MDM2'], ['BRCA1', 'BARD1'], ['CTNNB1', 'APC']],
+    mouse: [['Trp53', 'Mdm2'], ['Brca1', 'Bard1'], ['Ctnnb1', 'Apc']],
+    yeast: [['CDC28', 'CLB2'], ['RAD51', 'RAD52'], ['SEC61', 'SSS1']],
+    worm: [['ced-3', 'ced-4'], ['daf-2', 'age-1'], ['let-60', 'lin-45']],
+    zebrafish: [['tp53', 'mdm2'], ['ctnnb1', 'apc']]
+  };
+  const eg0 = (byKey ? PAIR_EG.fly : PAIR_EG[sp.id] || []).filter(([a, b]) => resolveRow(sp, a) && resolveRow(sp, b));
+  const egEl = $('#pr-eg'), exBtn = $('#pr-ex-btn');
+  const runEg = (P) => { $('#pr-ids').value = P.map((p) => p.join(' ')).join('\n'); go(); };
+  const loadLazyEg = async () => {
+    $('#pr-note').textContent = 'Picking example pairs…';
+    try {
+      const E = await edges(sp); if (stale(gen)) return;
+      const P = [];
+      for (const r of [...sp.rows].sort((a, b) => b.pos10 - a.pos10).slice(0, 3)) { const m = E.adj.get(r.i); if (!m || !m.size) continue; const [j] = [...m].sort((x, y) => y[1].best - x[1].best)[0]; P.push([r.gene, sp.rows[j].gene]); }
+      $('#pr-note').textContent = '';
+      if (P.length) runEg(P);
+    } catch (_e) { $('#pr-note').textContent = ''; }
+  };
+  if (eg0.length) {
+    egEl.textContent = eg0.map((p) => p.join(' × ')).join(', ');
+    egEl.onclick = (e) => { e.preventDefault(); runEg(eg0); };
+    exBtn.onclick = () => runEg(eg0);
+  } else {
+    egEl.textContent = `top predicted ${sp.reg.label} pairs`;
+    egEl.onclick = (e) => { e.preventDefault(); loadLazyEg(); };
+    exBtn.onclick = loadLazyEg;
+  }
   const go = () => { const P = pairLines($('#pr-ids').value); if (!P.length) { $('#pr-note').textContent = 'No pair to search: two names per line.'; return; }
     pairKeep({ text: P.slice(0, PAIR_MAX).map(([a, b]) => `${a} ${b}`).join('\n'), of: P.length > PAIR_MAX ? P.length : 0 }); route(); };
   $('#pr-clear').onclick = () => { pairKeep(null); route(); };
@@ -7292,7 +7605,7 @@ async function viewPairs(spId, q) {
   const cnt = (f) => res.filter(f).length, chip = (n, lab, col) => (n ? `<span><b${col ? ` style="color:${col}"` : ''}>${fmtInt(n)}</b> ${lab}</span>` : '');
   const of = (CUR && CUR.of) || 0;
   const stats = () => `<span><b>${fmtInt(res.length)}</b> pair${res.length === 1 ? '' : 's'}${of > res.length ? ` <span class="muted">(the first ${fmtInt(res.length)} of the ${fmtInt(of)} given)</span>` : ''}</span>` + chip(cnt((r) => r.b === 1), 'Very high', BAND_TXT[1]) + chip(cnt((r) => r.b === 5), 'High', BAND_TXT[5]) + chip(cnt((r) => r.b === 10), 'Moderate', BAND_TXT[10])
-    + chip(cnt((r) => r.st === 'low'), 'folded, below cutoff') + chip(cnt((r) => r.st === 'none'), 'never folded in these screens') + chip(cnt((r) => r.st === 'unknown'), 'below cutoff') + chip(cnt((r) => r.st === 'homo'), 'same protein') + chip(cnt((r) => r.st === 'missing'), 'with a name not found') + (res.some((r) => r.st === 'wait') ? '<span class="muted">checking the pairs below 10% FPR…</span>' : '');
+    + chip(cnt((r) => r.st === 'low'), 'folded, below cutoff') + chip(cnt((r) => r.st === 'none'), 'never folded in these screens') + chip(cnt((r) => r.st === 'unknown'), 'below cutoff') + chip(cnt((r) => r.st === 'homo'), 'same protein') + chip(cnt((r) => r.st === 'missing'), 'with a name not found') + (res.some((r) => r.st === 'wait') ? '<span class="muted" id="pr-prog">checking pairs below the Moderate cutoff…</span>' : '');
   const stTxt = (r) => (r.st === 'pass' ? bandChip(r.b) : r.st === 'low' ? '<span class="muted" title="Folded; iLIS below 0.223 cutoff">Below cutoff</span>' : r.st === 'none' ? '<span class="muted" title="Never folded in these screens">Not folded</span>'
     : r.st === 'unknown' ? '<span class="muted">Below cutoff</span>' : r.st === 'wait' ? '<span class="muted">checking…</span>' : r.st === 'homo' ? `<a href="#/${sp.id}/${r.A.key}" title="the protein's page: its homodimer card">Homodimer</a>` : '<span class="muted">Not found</span>');
   const stPlain = (r) => (r.st === 'pass' ? `${tierName(r.b)}` : r.st === 'low' ? 'folded, below cutoff' : r.st === 'none' ? 'never folded in these screens' : r.st === 'unknown' || r.st === 'wait' ? 'below cutoff' : r.st === 'homo' ? 'same protein: homodimer' : 'name not found');
@@ -7327,7 +7640,9 @@ async function viewPairs(spId, q) {
         r.A && r.B ? r.pubs || 0 : '', r.A && r.B ? r.gen || 0 : '', csvq(sp.reg.label), BUILD].join(','); }).join('\n') + '\n';
     const u = URL.createObjectURL(new Blob(['﻿' + text], { type: 'text/csv;charset=utf-8' })), d = document.createElement('a'); d.href = u; d.download = `atlas_${sp.id}_pairs.csv`; d.click(); setTimeout(() => URL.revokeObjectURL(u), 3000); };
   const wait = res.filter((r) => r.st === 'wait'); if (!wait.length) return;
-  const T = await testedFor(sp, wait.map((r) => [r.A.i, r.B.i])).catch(() => null); if (stale(gen)) return;
+  const T = await testedFor(sp, wait.map((r) => [r.A.i, r.B.i]), (done, tot) => {
+    const p = $('#pr-prog'); if (p && tot > 1) p.textContent = `checking pairs below the Moderate cutoff (${fmtInt(done)}/${fmtInt(tot)})…`;
+  }).catch(() => null); if (stale(gen)) return;
   for (const r of wait) { const s = T && T.get(`${Math.min(r.A.i, r.B.i)},${Math.max(r.A.i, r.B.i)}`);
     if (!T || !E || s === undefined) r.st = 'unknown';   // without both files it is not known whether the pair was folded
     else if (s === -1) r.st = 'none';
@@ -7335,7 +7650,7 @@ async function viewPairs(spId, q) {
   render();
 }
 async function viewNetwork(spId, q) {
-  const gen = ROUTE, sp = await species(spId);
+  const gen = ROUTE, [sp] = await Promise.all([species(spId), ensureD3()]);
   const TSs = await Promise.all(sp.dsIds.map(async (id) => { const R = (REG.datasets || []).find((x) => x.id === id); if (R && R.counts && !R.sets) return null;   // the registry says it has no sets: no manifest to read
     try { return await setsOf(await dataset(id)); } catch (e) { return null; } }));
   if (stale(gen)) return;
@@ -7345,7 +7660,7 @@ async function viewNetwork(spId, q) {
   const numIn = (v, lo, hi, d, int = false) => { const x = int ? parseInt(v, 10) : parseFloat(v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d; };   // a number from the link, kept in range
   const pairDef = q.get('add') === 'pair' && !(NW_PENDING && NW_PENDING.sp === sp.id);
   const rawXsp = q.get('xsp');
-  const initXsp = q.has('xsp') ? (rawXsp === 'none' ? '' : /^(all|[a-z0-9-]+)$/.test(rawXsp || '') ? rawXsp : '') : (pairDef ? 'all' : '');
+  const initXsp = q.has('xsp') ? (rawXsp === 'none' ? '' : /^(all|[a-z0-9-]+)$/.test(rawXsp || '') ? rawXsp : '') : '';
   const initUnpred = q.get('unpred') === '1';
   const initKb = initUnpred ? true : q.has('kb') ? q.get('kb') === '1' : pairDef;
   const S = { ids: q.get('ids') || '', add: q.get('add') === 'shared' ? 'link' : ['none', 'link', 'top', 'pair', 'tree'].includes(q.get('add')) ? q.get('add') : 'tree', autoAdd: !q.has('add'), prize: q.get('prize') || '', sig: q.get('sig') === '1', hops: [1, 2, 3].includes(+q.get('hops')) && q.get('add') !== 'shared' ? +q.get('hops') : 1, autoPick: false, k: Math.max(1, Math.min(50, +q.get('k') || 10)), kAuto: !q.get('k'),
@@ -7361,14 +7676,15 @@ async function viewNetwork(spId, q) {
     nsize: numIn(q.get('nsize'), 0.3, 3, 1), ewid: numIn(q.get('ew'), 0.2, 3, 1), lbdeg: numIn(q.get('lbdeg'), 1, 50, 1, true), lbtop: numIn(q.get('lbtop'), 0, 500, 0, true),
     lbsize: numIn(q.get('lbsize'), 6, 24, 12, true), lbout: q.get('lbout') !== '0', lbcol: /^[0-9a-f]{6}$/i.test(q.get('lbcol') || '') ? '#' + q.get('lbcol') : '#17263A', nbord: q.get('nbord') !== '0',
     hulls: q.get('hulls') === '1', pal: Object.hasOwn(PALETTES, q.get('pal') || '') ? q.get('pal') : 'tableau', topk: numIn(q.get('topk'), 0, 50, 0, true), intra: q.get('intra') === '1' };   // communities: MCL inflation, pair weight, runs kept by modularity, seed (0: node order), smallest outlined
-  let deferXspOnce = pairDef && !q.has('xsp'), drawSeq = 0, spHasOrth = false;
+  let deferXspOnce = false, drawSeq = 0, spHasOrth = false;
   const eg = [...sp.rows].sort((a, b) => b.pos10 - a.pos10).slice(0, 5).map((r) => r.gene).join(', ');
   const GC = new Map();   // community colors the reader picked in the Communities list, by group key (this page only)
   let SELN = null, PREVG = null, ROLE_INFO = null, addTouched = q.has('add');   // the highlighted protein; previous communities; two-protein graph roles; whether Show was chosen explicitly
   let paraMap = null;
   const updateAf3Guard = (el, rowsList, scopeLbl = 'drawn network') => {
     if (!el) return;
-    if (!rowsList || !rowsList.length) { el.hidden = true; return; }
+    const lab = el.id === 'nw-preflight' ? $('#nw-preflight-lab') : null;
+    if (!rowsList || !rowsList.length) { el.hidden = true; if (lab) lab.hidden = true; return; }
     const totalAa = rowsList.reduce((s, r) => s + ((r && (r.clen || r.len)) || 0), 0);
     const over = totalAa > 5000;
     const paint = (pm) => {
@@ -7389,6 +7705,7 @@ async function viewNetwork(spId, q) {
       el.innerHTML = `<span><b>${fmtInt(rowsList.length)}</b> chain${plS(rowsList.length)} (${esc(scopeLbl)}) · <b>${fmtInt(totalAa)}</b> / 5,000 aa ${over ? '⚠ exceeds AF3 Server 5,000-aa budget — use <b>Chord ↓</b> on one community or trim subunits' : '✓ within AF3 Server 5,000-aa budget'}</span>`
         + (clashes.length ? `<span>⚠ <b>${fmtInt(clashes.length)} paralog group${plS(clashes.length)}</b> (${esc(clashes.slice(0, 3).join(', '))}${clashes.length > 3 ? ` +${clashes.length - 3}` : ''}) — select 1 paralog per shared cLIP binding site before multichain co-folding</span>` : '');
       el.hidden = false;
+      if (lab) lab.hidden = false;
     };
     paint(paraMap);
     if (paraMap === null) {
@@ -7399,7 +7716,7 @@ async function viewNetwork(spId, q) {
   app.innerHTML = `<div class="crumbs"><a href="#/">Atlas</a> / <a href="#/${sp.id}">${esc(sp.reg.label)}</a> / <a href="${esc(location.hash)}">Network</a></div>
     <div class="dshead"><h1>Network of your proteins-of-interest</h1><div class="pname inl"><a href="#/nested/${sp.id}">Nested network →</a> · baits and candidates, accepted round by round</div><div class="pname">${esc(sp.reg.label)} · the predicted pairs among the ${sp.manifest.keyedBy ? 'genes' : 'proteins'} you name</div></div>
     <div class="card" id="nw-in"><div class="card-head"><div><h2>Proteins</h2><div class="muted">gene symbols, UniProt accessions (isoforms too)${sp.manifest.keyedBy ? ', FlyBase IDs, CG numbers' : ''} or older names · commas, spaces or new lines, or a table · or drop a file (Excel, CSV, TSV) on this card</div></div></div>
-      <textarea class="ids" id="nw-ids" rows="4" spellcheck="false" placeholder="gene symbols or UniProt accessions, one per line or separated by commas">${esc(S.ids.split(',').join(', '))}</textarea>
+      <textarea class="ids" id="nw-ids" rows="4" spellcheck="false" aria-label="Proteins-of-interest, one per line or comma-separated" placeholder="gene symbols or UniProt accessions, one per line or separated by commas">${esc(S.ids.split(',').join(', '))}</textarea>
       <div class="muted" style="margin:4px 0 0;font-size:13px">Or try the ${esc(sp.reg.label)} proteins with the most partners: <a href="#" id="nw-eg" title="put these in the box and draw their network">${esc(eg)}</a></div>
       <div class="controls nw-bar"><label class="ctl" title="the species whose screens the network uses; switching keeps the names">Species <select id="nw-sp">${((REG && REG.species) || []).map((x) => `<option value="${x.id}"${x.id === sp.id ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label><button class="btn" id="nw-filebtn" type="button" title="a list or a table of names: txt, csv, tsv or Excel; a table's name column is found for you; you can also drop the file on this card">Load a file</button><input type="file" id="nw-file" accept="${FILE_ACCEPT}" hidden><button class="btn" id="nw-loadset" type="button" title="a settings file saved with ↓ Settings: draws that network again with the same proteins, options and seeds, and says whether the result matches the saved one">Load settings</button><input type="file" id="nw-loadset-f" accept=".json,application/json" hidden><label class="ctl" id="nw-sheet-wrap" hidden title="the workbook's sheets; the one with the most rows opens first">Sheet <select id="nw-sheet"></select></label>
         <span class="ex-row" id="nw-ex"></span>
@@ -7473,7 +7790,7 @@ async function viewNetwork(spId, q) {
           <label class="ctl" title="draw only each protein's strongest pairs (a pair stays when it is among the strongest of either protein); 0 draws every pair. The communities are found on every pair">Strongest <input type="number" id="nw-topk" min="0" max="50" step="1" value="${S.topk}" style="width:52px"> pairs per protein</label>
           <label class="ctl" title="draw only the pairs inside a community"><input type="checkbox" id="nw-intra"${S.intra ? ' checked' : ''}> only pairs inside a community</label></div></div>
         <span class="optlab">Share</span><div class="controls"><button class="btn" id="nw-link" type="button" title="copy a link that opens this network">Copy link</button><button class="btn" id="nw-copyids" type="button" title="copy every protein in this network (proteins-of-interest and added partners), comma separated">Copy proteins</button><button class="btn" id="copy-md" type="button" title="copy a structured Markdown summary of this network for notes or LLMs">Copy Markdown</button><button class="btn" id="nw-useids" type="button" title="put every protein in this network into the input box and draw it again as the proteins-of-interest">Use as input</button><span class="ctl-sep" aria-hidden="true"></span><button class="btn" id="nw-csv" type="button">↓ CSV</button><button class="btn" id="nw-graphml" type="button" title="the network for Cytoscape, Gephi or yEd: node group, edge iLIS, ipTM, screens and BioGRID publications">↓ GraphML</button><button class="btn" id="nw-fasta" type="button" title="download FASTA sequences of the drawn proteins">↓ FASTA</button><button class="btn" id="nw-af3" type="button" title="download an AlphaFold 3 Server input JSON for the drawn proteins">↓ AF3 JSON</button><button class="btn" id="nw-boltz" type="button" title="download a Boltz-2 input YAML for the drawn proteins">↓ Boltz YAML</button><button class="btn" id="nw-cf" type="button" title="download a ColabFold batch CSV for the drawn proteins">↓ ColabFold CSV</button><button class="btn" id="nw-save" type="button" title="a file with every setting that draws this network again: the proteins (and your table), cutoff, partners, layout and groups with their seeds, plus the Atlas and data versions and the result, so a drawing can be checked. Load it with Load settings, above">↓ Settings</button><span class="ctl-sep" aria-hidden="true"></span><button class="btn" id="nw-livia" type="button" title="the same network in LIVIA's network page: Leiden communities, layouts, Cytoscape export">Open in LIVIA Network ↗</button></div>
-        <span class="optlab">AF3 prep</span><div id="nw-preflight" class="af3-guard" hidden></div>
+        <span class="optlab" id="nw-preflight-lab" hidden>AF3 prep</span><div id="nw-preflight" class="af3-guard" hidden></div>
         <span class="optlab">Explore</span><div class="controls"><div class="ctl"><span>Click a protein to</span><div class="seg" id="nw-click"><button data-m="select" class="${S.click === 'select' ? 'on' : ''}" title="mark it and its pairs, the rest dimmed; nothing moves (click it again, or the background, to clear); ⌘ or Ctrl-click opens its page in a new tab">highlight it</button><button data-m="add" class="${S.click === 'add' ? 'on' : ''}" title="add its top partners past the cutoff, in place (the number per protein above); ⌘ or Ctrl-click opens its page in a new tab">add its partners</button><button data-m="open" class="${S.click === 'open' ? 'on' : ''}">open its page</button></div></div>
           <button class="btn" id="nw-unexp" type="button" style="display:none" title="remove the partners added by clicks">Undo added partners</button></div>
       </div>
@@ -7509,7 +7826,7 @@ async function viewNetwork(spId, q) {
   // The settings in the page's link: only those away from their defaults (all of them with all = true, for the settings file)
   const params = (all = false) => { const qs = new URLSearchParams({ ids: S.ids, add: S.add }), put = (k, v, def) => { if (all || v !== def) qs.set(k, typeof v === 'boolean' ? (v ? '1' : '0') : v); };
     if (!S.kAuto && (all || S.add === 'top' || S.add === 'pair' || S.exp.length)) qs.set('k', S.k); qs.set('cut', S.cut); if (all || S.cut === 'c') qs.set('cutv', S.cutv); put('iptm', S.iptm, 0); if (all || S.add === 'link') qs.set('hops', S.hops);
-    const defKb = S.add === 'pair', defXsp = S.add === 'pair' && spHasOrth ? 'all' : '';
+    const defKb = S.add === 'pair', defXsp = '';
     put('mind', S.mind, S.add === 'pair' && !S.mindUser ? 1 : 2); put('minq', S.minq, false); put('lone', S.lone, false); put('set', S.set, ''); put('kb', S.kb, defKb); if (S.kb || all) put('ev', S.ev, 'pg'); put('unpred', S.unpred, false); if (all) qs.set('xsp', S.xsp); else if (S.xsp !== defXsp) qs.set('xsp', S.xsp || 'none'); if (S.xsp || all) put('xo', S.xo, 'never'); put('sig', S.sig, false); if (S.add === 'tree' || all) put('prize', S.prize, ''); if (S.ncolUser && S.ncol) qs.set('color', S.ncol); put('exp', S.exp.join(','), ''); put('click', S.click, 'select'); put('rc', (S.rc || []).join(','), '');
     put('lay', S.lay, 'force'); put('lseed', S.lseed, 0); put('iters', S.liter, 0); put('space', S.lspace, 1); put('rep', S.lrep, 1); put('wpull', S.lwt, true);
     if (all || S.grp !== 'leiden') qs.set('grp', S.grp || 'none'); put('res', S.res, 1); put('infl', S.infl, 2); put('cw', S.cwt, 'ilis'); put('runs', S.cruns, 1); put('cseed', S.cseed, 0); put('cmin', S.cmin, 3);
@@ -7807,11 +8124,11 @@ async function viewNetwork(spId, q) {
     writeURL();
     const howText = `${fmtInt(nFound)} name${nFound === 1 ? '' : 's'} found (${[...how].sort((a, b) => b[1] - a[1]).map(([h, n]) => `${fmtInt(n)} by ${h}`).join(', ')})${twice ? `; ${fmtInt(twice)} named the same protein twice` : ''}`;
     status('Reading the edge list…');
-    const wantKB = $('#nw-kb').checked || $('#nw-unpred').checked, wantTP = $('#nw-unpred').checked;   // BioGRID (3 MB) and the tested pairs (4 MB) only when an option needs them
-    let E, K, TP; try { [E, K, TP] = await Promise.all([edges(sp, S.set), KBN === undefined && wantKB ? reported(sp) : KBN, S.set ? null : TPN || (wantTP ? tested(sp) : null), ensureAtlasWasm()]); } catch (e) { status(esc(e.message)); return; }
+    const wantKB = $('#nw-kb').checked || $('#nw-unpred').checked, wantTP = $('#nw-unpred').checked;   // BioGRID (sharded for small networks) and the tested pairs only when an option needs them
+    let E, TP; try { [E, TP] = await Promise.all([edges(sp, S.set), S.set ? null : TPN || (wantTP ? tested(sp) : null), ensureAtlasWasm()]); } catch (e) { status(esc(e.message)); return; }
     const EA = E;   // the Atlas pairs alone: the enrichment, the partners' p-values and the suggested number of partners test against the Atlas screens
     if (yoursOn()) E = withYours(E, YOURS);   // your pairs laid over the Atlas pairs
-    KBN = K; EB = EA; TPN = TP;   // the matrix and the homodimer marks read the Atlas pairs
+    EB = EA; TPN = TP;   // the matrix and the homodimer marks read the Atlas pairs
     if (stale(gen)) return;
     const c = cutV(), Q = new Set(found.map((r) => r.i)), keep = new Set(Q), grew = new Set(), expd = new Set();
     const nb = (i) => [...(E.adj.get(i) || new Map())].filter(([, e]) => passE(e));
@@ -7885,6 +8202,12 @@ async function viewNetwork(spId, q) {
         const rows = cand.map((j) => { let k = 0, m = 0; const mj = EA.adj.get(j) || new Map(); for (const q of Q) { const e = mj.get(q); if (e && passE(e)) k++; if (!TPx || TPx.has(j, q)) m++; } m = Math.max(m, k); return { j, k, m, p: binomTail(m, pcOf(j), k) }; });
         const qv = bhQ(rows.map((x) => x.p)); rows.forEach((x, n) => SIG.set(x.j, { k: x.k, m: x.m, p: x.p, q: qv[n], t: !!TPx }));
         if (S.sig) for (const x of rows) if (SIG.get(x.j).q > 0.05 && !(treeInfo && treeInfo.nodes.has(x.j))) { keep.delete(x.j); sigCut++; } } }   // the tree's partners stay: it is drawn whole
+    let K = KBN;
+    if (wantKB && (KBN === undefined || (KBN && KBN._sharded && [...keep].some((i) => !KBN._covered.has(i))))) {
+      K = await reportedFor(sp, [...keep]).catch(() => null);
+      if (stale(gen) || myDraw !== drawSeq) return;
+      KBN = K;
+    }
     let links = [];
     for (const a of keep) for (const [b, e] of E.adj.get(a) || []) if (b > a && keep.has(b) && passE(e)) links.push({ source: a, target: b, ...e, pubs: K ? K.pubs(a, b) : 0, gen: K ? K.gen(a, b) : 0 });
     let pruned = 0;   // Min. pairs: drop added partners with fewer pairs in the drawing, again until none is left below it (a k-core)
@@ -7908,11 +8231,13 @@ async function viewNetwork(spId, q) {
       else { status('Reading the predictions between the orthologs in other species…'); try { XO = await orthPairs([...keep], c); } catch (e) { XO = null; xoNote = ` · the orthologs' predictions did not load (${esc(e.message)})`; } if (stale(gen) || myDraw !== drawSeq) return; }
       if (XO) { for (const l of links) { const ev = XO.ev.get(pk(l.source, l.target)); if (ev) { l.cons = ev; nCons++; } }
         if (S.xo) { const has = new Set(links.map((l) => pk(l.source, l.target)));
-          if (!S.set && TPN == null) { try { TPN = await tested(sp); } catch (e) { TPN = null; } if (stale(gen) || myDraw !== drawSeq) return; }
-          for (const [k, ev] of XO.ev) { if (has.has(k)) continue; const [a, b] = k.split(',').map(Number), folded = TPN && !S.set ? TPN.has(a, b) : null;
+          const xoCands = [...XO.ev.keys()].filter((k) => !has.has(k)).map((k) => k.split(',').map(Number));
+          const TPx2 = !S.set ? (TPN || (xoCands.length ? await testedLookup(sp, xoCands).catch(() => null) : null)) : null;
+          if (stale(gen) || myDraw !== drawSeq) return;
+          for (const [k, ev] of XO.ev) { if (has.has(k)) continue; const [a, b] = k.split(',').map(Number), folded = TPx2 && !S.set ? TPx2.has(a, b) : null;
             if (S.xo === 'never' && folded !== false) continue; xo.push({ source: a, target: b, xo: ev, folded, unpred: true }); }
           if (S.xo === 'never' && S.set) xoNote = ' · ortholog-only pairs “where never folded here” need every screen (whether a pair was folded is known for all screens together)';
-          else if (S.xo === 'never' && !TPN) xoNote = ' · whether a pair was folded is not known for this species, so no ortholog-only pair is drawn “where never folded here”; choose “also where scored below the cutoff here” to see them'; }
+          else if (S.xo === 'never' && !TPx2 && xoCands.length) xoNote = ' · whether a pair was folded is not known for this species, so no ortholog-only pair is drawn “where never folded here”; choose “also where scored below the cutoff here” to see them'; }
         xoNote = ` · ${fmtInt(nCons)} of the predicted pairs conserved (also predicted between the orthologs in ${XO.names})${xo.length ? `, plus ${fmtInt(xo.length)} predicted only between the orthologs (dashed teal)` : ''}${XO.skipped ? `; ${XO.skipped}` : ''}` + xoNote; } }
     const missUniq = [...new Set(missing)];
     status(`<b>${fmtInt(Q.size)}</b> protein${plS(Q.size)}-of-interest${added ? ` · <b>+${fmtInt(added)}</b> added partner${added === 1 ? '' : 's'}` : ''} · <b>${fmtInt(links.length)}</b> predicted pair${links.length === 1 ? '' : 's'} past iLIS ${c} (${cutLab()})${S.iptm ? ` with ipTM ≥ ${S.iptm}` : ''}${xoNote}`
@@ -7929,7 +8254,11 @@ async function viewNetwork(spId, q) {
       cutoffLabel: cutLab(),
       missing: missUniq,
       nodes: drawnNodes.map((i) => { const r = sp.rows[i]; return { key: r.key, gene: r.gene, acc: r.acc || '', isQuery: Q.has(i) }; }),
-      edges: drawnLinks.map((l) => ({ a: sp.rows[l.source].gene, keyA: sp.rows[l.source].key, b: sp.rows[l.target].gene, keyB: sp.rows[l.target].key, bestILIS: +l.best.toFixed(3), ipTM: Number.isFinite(l.iptm) ? +l.iptm.toFixed(2) : null }))
+      edges: drawnLinks.map((l) => {
+        const a = typeof l.source === 'object' ? l.source.id : l.source;
+        const b = typeof l.target === 'object' ? l.target.id : l.target;
+        return { a: sp.rows[a].gene, keyA: sp.rows[a].key, b: sp.rows[b].gene, keyB: sp.rows[b].key, bestILIS: +l.best.toFixed(3), ipTM: Number.isFinite(l.iptm) ? +l.iptm.toFixed(2) : null };
+      })
     });
     if (!links.length) { ROLE_INFO = null; $('#nw-shared').hidden = true; $('#nw-reschord-wrap').hidden = true; $('#nw-chord-wrap').hidden = true; $('#nw-enrich').hidden = true; $('#nw-net').innerHTML = pruned && S.mind ? `<div class="empty">No predicted pair among these proteins at this cutoff, and the ${fmtInt(pruned)} ${S.minq ? 'protein' : 'added partner'}${pruned === 1 ? '' : 's'} were hidden by Min. pairs (fewer than ${S.mind} pair${plS(S.mind)}). Set Min. pairs lower, or try a lower cutoff.</div>` : '<div class="empty">No predicted pair among these proteins at this cutoff. Try + partners, or a lower cutoff.</div>'; net = null; ATLAS_STATE = { view: 'network', clusteringReady: () => true, structureReady: () => true, isReady: () => true, queryRegion: null, inspect: () => netInspect([...keep], []) }; heatmap([...keep].map((i) => ({ id: i, row: sp.rows[i], q: Q.has(i) })), [], new Map(), [], new Map(), new Map()); mountSections(); return; }   // the matrix still shows the pairs below this cutoff
     if (K === null) { S.kb = false; S.unpred = false; $('#nw-kb').checked = false; $('#nw-kb').disabled = true; $('#nw-ev').disabled = true; $('#nw-unpred').checked = false; $('#nw-unpred').disabled = true; }
@@ -7968,16 +8297,33 @@ async function viewNetwork(spId, q) {
     const orthKeys = (i, y) => { const k = sp.rows[i].key, T = TOs.get(y); if (T) return T.get(k) || []; const s = sh.get(k.slice(-2).toLowerCase()); return ((s && s[k] && s[k][y]) || []).map((x) => x[0]); };
     const ev = new Map(), used = [], failed = [];
     const loaded = await Promise.all(ys.map(async (y) => {
-      try { const spY = await species(y), EY = await edges(spY, ''); return { y, spY, EY }; } catch (e) { return { y, err: e }; }
+      try {
+        const spY = await species(y), inv = new Map();
+        for (const i of ids) for (const k2 of orthKeys(i, y)) { const r = spY.byKey.get(k2); if (!r) continue; if (!inv.has(r.i)) inv.set(r.i, []); inv.get(r.i).push(i); }
+        if (inv.size < 2) return { y, spY, inv, EM: null, EY: null };
+        const yIds = [...inv.keys()].sort((a, b) => a - b);
+        if ((spY.manifest.files || {}).edgesShards && !(spY.edgesBy && spY.edgesBy.has('')) && yIds.length <= 60) {
+          const combos = []; for (let p = 0; p < yIds.length; p++) for (let q = p + 1; q < yIds.length; q++) combos.push([yIds[p], yIds[q]]);
+          return { y, spY, inv, EM: await edgesFor(spY, combos), EY: null };
+        }
+        return { y, spY, inv, EM: null, EY: await edges(spY, '') };
+      } catch (e) { return { y, err: e }; }
     }));
-    for (const { y, spY, EY, err } of loaded) {
+    for (const { y, spY, inv, EM, EY, err } of loaded) {
       if (err) { failed.push(y); continue; }
-      const inv = new Map();   // that species' protein → the drawn proteins it is an ortholog of
-      for (const i of ids) for (const k2 of orthKeys(i, y)) { const r = spY.byKey.get(k2); if (!r) continue; if (!inv.has(r.i)) inv.set(r.i, []); inv.get(r.i).push(i); }
       if (inv.size) used.push(y);
-      for (const [ya, as] of inv) for (const [yb, e] of EY.adj.get(ya) || []) { if (yb <= ya || e.best < c) continue; const bs = inv.get(yb); if (!bs) continue;
+      const record = (ya, yb, e) => {
+        if (!e || e.best < c) return;
+        const as = inv.get(ya), bs = inv.get(yb); if (!as || !bs) return;
         for (const a of as) for (const b of bs) { if (a === b) continue; const k = pk(a, b); if (!ev.has(k)) ev.set(k, []); const L = ev.get(k), x = L.find((z) => z.y === y), v = { y, a2: spY.rows[ya].gene, b2: spY.rows[yb].gene, k2: `${spY.rows[ya].key}/${spY.rows[yb].key}`, best: e.best };
-          if (!x) L.push(v); else if (e.best > x.best) Object.assign(x, v); } } }
+          if (!x) L.push(v); else if (e.best > x.best) Object.assign(x, v); }
+      };
+      if (EM) {
+        for (const [kk, e] of EM) { const [ya, yb] = kk.split(',').map(Number); record(ya, yb, e); }
+      } else if (EY) {
+        for (const [ya] of inv) for (const [yb, e] of EY.adj.get(ya) || []) { if (yb <= ya) continue; record(ya, yb, e); }
+      }
+    }
     const plain = (y) => ((REG.species || []).find((s) => s.id === y) || {}).label || y;
     const lab = (y) => spName(plain(y));
     return { ev, ys: used, names: used.length ? used.map(lab).join(', ') : 'no species', plainNames: used.length ? used.map(plain).join(', ') : 'no species', lab, skipped: failed.length ? `the predictions of ${failed.map(lab).join(', ')} did not load` : '' };
@@ -8189,7 +8535,7 @@ async function viewNetwork(spId, q) {
     } else selIds.forEach((id, idx) => colMap.set(id, palHue(S.pal, idx)));
     q('.rc-chips').innerHTML = selIds.map((id) => {
       const r = sp.rows[id], L0 = r.len || r.clen || 0;
-      return `<button type="button" class="rc-chip" data-id="${id}" title="${selIds.length > 2 ? `Remove ${esc(r.gene)} from the circle` : 'Keep at least 2 proteins'}"><i style="background:${colMap.get(id)}"></i><span>${esc(r.gene)}</span>${L0 ? `<span class="rc-aa">${fmtInt(L0)}aa</span>` : ''}${selIds.length > 2 ? '<span class="rc-x" aria-hidden="true">×</span>' : ''}</button>`;
+      return `<button type="button" class="rc-chip" data-id="${id}" title="${selIds.length > 2 ? `Remove ${esc(r.gene)} from the circle` : 'Keep at least 2 proteins'}"><i style="background:${colMap.get(id)}"></i><span>${esc(r.gene)}</span>${L0 ? `<span class="rc-aa">${fmtInt(L0)} aa</span>` : ''}${selIds.length > 2 ? '<span class="rc-x" aria-hidden="true">×</span>' : ''}</button>`;
     }).join('');
     q('.rc-chips').querySelectorAll('.rc-chip').forEach((btn) => {
       btn.onclick = () => { if (selIds.length <= 2) return; const id = +btn.dataset.id; RC_ST.ids = RC_ST.ids.filter((x) => x !== id); RC_ST.userPicked = true; syncRcUrl(); if (rcArgs) renderResChord(...rcArgs); if (net && net.syncPop) net.syncPop(); };
@@ -8222,7 +8568,8 @@ async function viewNetwork(spId, q) {
       if (!RC_ORTH.has(ok)) RC_ORTH.set(ok, orthPairs(selIds, cutV(), RC_ST.xsp).catch(() => null));
       return RC_ORTH.get(ok);
     })();
-    const kbTask = (RC_ST.ribCol === 'kb' && KBN === undefined) ? reported(sp).catch(() => null).then((res) => { KBN = res; }) : Promise.resolve();
+    const needRcKb = RC_ST.ribCol === 'kb' && (KBN === undefined || (KBN && KBN._sharded && selIds.some((i) => !KBN._covered.has(i))));
+    const kbTask = needRcKb ? reportedFor(sp, selIds).catch(() => null).then((res) => { if (!KBN || KBN._sharded || !res || !res._sharded) KBN = res; }) : Promise.resolve();
     [, rcXO] = await Promise.all([Promise.all([...cover].map(rcBundleOf)), orthTask, kbTask]);
     if (stale(gen) || myRun !== rcRun) return;
 
@@ -8425,7 +8772,7 @@ async function viewNetwork(spId, q) {
     q('.rc-clear-sel').hidden = !RC_ST.selPair;
     const nConsRc = pairData.filter((p) => p.cons && p.cons.length).length;
     q('.rc-psub').textContent = pairData.length ? `${fmtInt(pairData.length)} predicted pair${plS(pairData.length)} past iLIS ${cutV()}${nConsRc ? ` · ${fmtInt(nConsRc)} conserved in orthologs` : ''} · click a row or ribbon to isolate its residues.` : `No predicted pair among these ${selIds.length} proteins past iLIS ${cutV()}.`;
-    q('.rc-pairs').innerHTML = pairData.length ? `<table><thead><tr><th>Pair</th><th>${RC_ST.resKind === 'lir' ? 'LIR spans' : 'cLIR spans'}</th><th class="n">iLIS</th><th></th></tr></thead><tbody>`
+    q('.rc-pairs').innerHTML = pairData.length ? `<table><thead><tr><th>Pair</th><th>${RC_ST.resKind === 'lir' ? 'LIR spans' : 'cLIR spans'}</th><th class="n">iLIS</th><th class="lk"></th></tr></thead><tbody>`
       + pairData.map((pr) => {
         const sA = fmtResSpan(RC_ST.resKind === 'lir' ? pr.lA : (pr.cA.length ? pr.cA : pr.lA));
         const sB = fmtResSpan(RC_ST.resKind === 'lir' ? pr.lB : (pr.cB.length ? pr.cB : pr.lB));
@@ -8696,10 +9043,10 @@ async function viewNetwork(spId, q) {
     if (seed && seed.overlay) { tickDom(); sim.stop(); relabel(d3.zoomTransform(svg.node()).k); }
     else if (seed) sim.alpha(0.35);   // settle the new nodes without reshuffling the rest
     const fitNow = (dur = 0) => { const xs = nodes.map((d) => d.x), ys = nodes.map((d) => d.y);
-      const x0 = Math.min(...xs) - 48, x1 = Math.max(...xs) + 48, y0 = Math.min(...ys) - 34, y1 = Math.max(...ys) + 24, sc = Math.min(1.4, 0.96 * Math.min(W / Math.max(1, x1 - x0), H / Math.max(1, y1 - y0)));
+      const x0 = Math.min(...xs) - 72, x1 = Math.max(...xs) + 72, y0 = Math.min(...ys) - 42, y1 = Math.max(...ys) + 32, sc = Math.min(1.4, 0.96 * Math.min(W / Math.max(1, x1 - x0), H / Math.max(1, y1 - y0)));
       fitK = sc; const tr = d3.zoomIdentity.translate(W / 2 - sc * (x0 + x1) / 2, H / 2 - sc * (y0 + y1) / 2).scale(sc);
       if (dur) svg.transition().duration(dur).call(zoom.transform, tr); else svg.call(zoom.transform, tr); relabel(sc); };
-    if (S.lay === 'force' && !seed && !POS0 && nodes.length <= 250) { sim.tick(Math.min(90, Math.floor((S.liter || 300) * 0.45))); tickDom(); fitNow(0); }
+    if (S.lay === 'force' && !seed && !POS0 && nodes.length <= 250) { sim.tick(Math.min(30, Math.floor((S.liter || 300) * 0.25))); tickDom(); fitNow(0); }
     if (S.lay !== 'force') {   // a fixed layout: every protein pinned where the layout puts it, groups kept together on the circle
       const ord = nodes.map((d, i) => i), gix = new Map(groups.map((g, i) => [g, i]));
       if (S.lay === 'circle') ord.sort((a, b) => ((gix.get(gk.get(nodes[a].id)) ?? 1e9) - (gix.get(gk.get(nodes[b].id)) ?? 1e9)) || ((deg.get(nodes[b].id) || 0) - (deg.get(nodes[a].id) || 0)));
@@ -8718,7 +9065,7 @@ async function viewNetwork(spId, q) {
       nodes.forEach((d) => { const p = P0.get(d.row.key); if (p) { d.x = d.fx = p[0]; d.y = d.fy = p[1]; hit++; } }); if (hit) sim.alpha(0.05); }
     let fitted = !!seed;   // once the layout settles, zoom so every node and label fits (the zoom stays free afterwards); kept as it was after a click
     sim.on('end', () => { if (fitted) return; fitted = true; const xs = nodes.map((d) => d.x), ys = nodes.map((d) => d.y);
-      const x0 = Math.min(...xs) - 48, x1 = Math.max(...xs) + 48, y0 = Math.min(...ys) - 34, y1 = Math.max(...ys) + 24, sc = Math.min(1.4, 0.96 * Math.min(W / (x1 - x0), H / (y1 - y0)));
+      const x0 = Math.min(...xs) - 72, x1 = Math.max(...xs) + 72, y0 = Math.min(...ys) - 42, y1 = Math.max(...ys) + 32, sc = Math.min(1.4, 0.96 * Math.min(W / Math.max(1, x1 - x0), H / Math.max(1, y1 - y0)));
       fitK = sc; svg.transition().duration(450).call(zoom.transform, d3.zoomIdentity.translate(W / 2 - sc * (x0 + x1) / 2, H / 2 - sc * (y0 + y1) / 2).scale(sc)); });
     sim.on('end.labels', () => relabel(d3.zoomTransform(svg.node()).k));
     svgExport($('#nw-x'), `atlas_${sp.id}_network`, () => $('svg', box));
@@ -8891,7 +9238,7 @@ async function viewNetwork(spId, q) {
     const e2 = (l) => [typeof l.source === 'object' ? l.source.id : l.source, typeof l.target === 'object' ? l.target.id : l.target];
     b.textContent = 'Checking…'; await checkFolded(net.extra.map(e2), (n, of) => { b.textContent = `Checking ${n} of ${of} protein${plS(of)}…`; });
     delete b.dataset.busy; if (net && net.restyle) net.restyle(); };
-  ['#nw-shade', '#nw-kb', '#nw-ev'].forEach((q) => { $(q).onchange = () => { S.kb = $('#nw-kb').checked; S.ev = $('#nw-ev').value; $('#nw-ev').disabled = !S.kb; if (!S.kb && $('#nw-unpred').checked) { S.unpred = false; $('#nw-unpred').checked = false; } history.replaceState(null, '', `#/network/${sp.id}?${params()}`); if (S.kb && KBN === undefined) { draw(); return; } if (net && net.restyle) net.restyle(); }; });   // the first BioGRID tick reads the species file and redraws
+  ['#nw-shade', '#nw-kb', '#nw-ev'].forEach((q) => { $(q).onchange = () => { S.kb = $('#nw-kb').checked; S.ev = $('#nw-ev').value; $('#nw-ev').disabled = !S.kb; if (!S.kb && $('#nw-unpred').checked) { S.unpred = false; $('#nw-unpred').checked = false; } history.replaceState(null, '', `#/network/${sp.id}?${params()}`); if (S.kb && (KBN === undefined || (KBN && KBN._sharded && net && net.nodes.some((d) => !KBN._covered.has(d.id))))) { draw(); return; } if (net && net.restyle) net.restyle(); }; });   // the first BioGRID tick reads the species file and redraws
   $('#nw-unpred').onchange = () => { S.unpred = $('#nw-unpred').checked; if (S.unpred && !$('#nw-kb').disabled) { S.kb = true; $('#nw-kb').checked = true; $('#nw-ev').disabled = false; } history.replaceState(null, '', `#/network/${sp.id}?${params()}`); draw(); };   // those lines only mean something with the crimson layer
   $('#nw-ids').onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); draw(); } };
   const drawnIds = () => (net ? [...net.nodes].sort((a, b) => (b.q - a.q) || a.row.gene.localeCompare(b.row.gene)).map((d) => d.row.gene) : []);   // yours first, then the added, by name
@@ -9040,7 +9387,8 @@ async function trackView() {
   };
   if (window.goatcounter && window.goatcounter.count) count(); else window.addEventListener('load', () => setTimeout(count, 0), { once: true });
 }
-const hashPath = () => { const [path, q] = location.hash.replace(/^#\/?/, '').split('?'); return { parts: path.split('/').filter(Boolean).map(decodeURIComponent), q: new URLSearchParams(q || '') }; };
+const safeDecode = (s) => { try { return decodeURIComponent(s); } catch (_e) { return s; } };
+const hashPath = () => { const [path, q] = location.hash.replace(/^#\/?/, '').split('?'); return { parts: path.split('/').filter(Boolean).map(safeDecode), q: new URLSearchParams(q || '') }; };
 const barsBottom = () => (document.querySelector('.top')?.offsetHeight || 0) + (document.querySelector('.subnav')?.offsetHeight || 0) + 11;   // where a section lands: under the sticky header and section bar (112 px on a desktop)
 let LAST_PATH = null, holdTimer = null, NET_SP = '', NW_PENDING = null;   // NET_SP: the species of the last species page, for the Network tab; NW_PENDING: a loaded settings file, for the network page it opens
 function markNav(parts) {   // the header tab of the page shown: species (their proteins and pairs too), network, datasets, about
@@ -9068,6 +9416,7 @@ function mountSections() {
       b.onclick = () => { const t = document.getElementById(b.dataset.t); if (t) window.scrollTo({ top: t.getBoundingClientRect().top + window.scrollY - barsBottom(), behavior: 'auto' }); }; });
     const vis = new Set(targets.map(([c]) => c.id));
     have.querySelectorAll('button').forEach((b) => { b.hidden = !vis.has(b.dataset.t); });
+    if (have._edge) requestAnimationFrame(have._edge);
     return; }
   if (targets.length < 3) return;
   const items = targets.map(([c, lab], i) => { if (!c.id) c.id = `sec-${i}`; return [c.id, lab]; });
@@ -9090,18 +9439,30 @@ function mountSections() {
   const spy = () => { raf = 0; if (!bar.isConnected) { window.removeEventListener('scroll', onScroll); return; }
     if (ctxHtml) {
       const head = app.querySelector('.phead, .pairhead');
-      if (head) bar.classList.toggle('stuck', head.getBoundingClientRect().bottom <= (document.querySelector('.top')?.offsetHeight || 56));
+      if (head) {
+        const wasStuck = bar.classList.contains('stuck'), nowStuck = head.getBoundingClientRect().bottom <= (document.querySelector('.top')?.offsetHeight || 56);
+        bar.classList.toggle('stuck', nowStuck);
+        if (nowStuck !== wasStuck && bar._edge) bar._edge();
+      }
     }
     const lim = bar.getBoundingClientRect().bottom + 24; let on = null;
     for (const b of bar.querySelectorAll('button')) { if (b.hidden) continue; const t = document.getElementById(b.dataset.t); if (t && !t.hidden && !t.closest('[hidden]') && t.getBoundingClientRect().top <= lim) on = b; }
     if (on === cur) return; cur = on; bar.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === on));
-    if (on && bar.scrollWidth > bar.clientWidth + 1) bar.scrollLeft = Math.max(0, on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2); };
+    if (on && bar.scrollWidth > bar.clientWidth + 1) {
+      const ctxW = bar.classList.contains('stuck') ? (bar.querySelector('.subnav-ctx')?.offsetWidth || 0) : 0;
+      bar.scrollLeft = Math.max(0, on.offsetLeft - ctxW - (bar.clientWidth - ctxW - on.offsetWidth) / 2);
+      if (bar._edge) bar._edge();
+    } };
   const onScroll = () => { if (!raf) raf = requestAnimationFrame(spy); };
   window.addEventListener('scroll', onScroll, { passive: true }); requestAnimationFrame(spy); subnavEdge(bar);
 }
-function subnavEdge(bar) {   // phones: the section strip fades on the side where more tabs sit off it (protein page and every other page's strip)
+function subnavEdge(bar) {   // section strip: fall back to flex-start when wider than viewport and fade edges where more tabs sit off-screen
   const edge = () => { if (!bar.isConnected) { window.removeEventListener('resize', edge); return; }
-    const r = bar.scrollWidth - bar.clientWidth; bar.classList.toggle('more-l', bar.scrollLeft > 2); bar.classList.toggle('more-r', r > 2 && bar.scrollLeft < r - 2); };
+    const r = bar.scrollWidth - bar.clientWidth;
+    bar.classList.toggle('overflow', r > 2);
+    bar.classList.toggle('more-l', bar.scrollLeft > 2);
+    bar.classList.toggle('more-r', r > 2 && bar.scrollLeft < r - 2); };
+  bar._edge = edge;
   bar.addEventListener('scroll', edge, { passive: true }); window.addEventListener('resize', edge); requestAnimationFrame(edge);
 }
 // Any table without its own controls: a click on a column sorts by it (numbers as numbers), and a box above filters the
@@ -9158,7 +9519,11 @@ function bindHoverPrefetch() {
     tid = setTimeout(() => {
       tid = 0;
       const raw = href.slice(2).split('?')[0];
-      const ps = raw.split('/').filter(Boolean).map(decodeURIComponent);
+      const ps = raw.split('/').filter(Boolean).map(safeDecode);
+      if (ps.length === 1 && REG && (REG.species || []).some((s) => s.id === ps[0])) {
+        if (!SPC[ps[0]]) species(ps[0]).catch(() => {});
+        return;
+      }
       if (ps.length !== 2 && ps.length !== 3) return;
       const [spId, key] = ps;
       if (!SPC[spId] || PREFETCHED.has(`${spId}:${key}`)) return;
@@ -9168,6 +9533,8 @@ function bindHoverPrefetch() {
         if (!row) return;
         PREFETCHED.add(`${spId}:${key}`);
         if (PREFETCHED.size > 40) PREFETCHED.delete(PREFETCHED.values().next().value);
+        if (ps.length === 2) warmClip();
+        jszip().catch(() => {});
         merged(sp, row).catch(() => {});
       }).catch(() => {});
     }, 120);
@@ -9179,7 +9546,11 @@ function bindHoverPrefetch() {
 async function route() {
   parkWarm3D();
   delete app.dataset.subnavCtx;
+  document.querySelector('.top')?.classList.remove('mob-hide');
+  document.querySelector('.subnav')?.classList.remove('mob-top');
   const gen = ++ROUTE, { parts, q } = hashPath(), setId = q.get('set') || '', here = location.hash;
+  const rb = document.getElementById('route-bar');
+  const rbTimer = rb ? setTimeout(() => { if (!stale(gen)) rb.hidden = false; }, 120) : 0;
   ATLAS_STATE = { view: 'loading', isReady: () => false, clusteringReady: () => false, structureReady: () => false, inspect: () => ({ view: 'loading', hash: location.hash }), queryRegion: null };
   if (SEQFIT) SEQFIT.disconnect();   // the last page's sequence panels are gone; the new page's register themselves
   // The same page with another isoform or scope (?iso=, ?set=) keeps the reader where they were: the page holds its height
@@ -9210,7 +9581,7 @@ async function route() {
       }
       NET_SP = spId; if (tool === 'network') ensureAtlasWasm(); await (tool === 'network' ? viewNetwork : tool === 'pairs' ? viewPairs : viewNested)(spId, q);
     }
-    else if (await regSpecies(parts[0])) { NET_SP = parts[0]; if (parts.length === 1) await viewSpecies(parts[0]); else if (['network', 'pairs', 'nested', 'homodimers'].includes(parts[1]) && parts.length === 2) { location.replace(`#/${parts[1]}/${parts[0]}${q.toString() ? `?${q}` : ''}`); return; } else if (parts[1] === 'taxon' && parts.length === 3) { ensureAtlasWasm(); await viewVirus(parts[0], parts[2]); } else if (parts.length === 2) { ensureAtlasWasm(); await viewProtein(parts[0], parts[1], setId, q.get('iso')); } else await viewPair(parts[0], parts[1], parts[2], setId); }
+    else if (await regSpecies(parts[0])) { NET_SP = parts[0]; if (parts.length === 1) await viewSpecies(parts[0]); else if (['network', 'pairs', 'nested', 'homodimers'].includes(parts[1]) && parts.length === 2) { location.replace(`#/${parts[1]}/${parts[0]}${q.toString() ? `?${q}` : ''}`); return; } else if (parts[1] === 'taxon' && parts.length === 3) { ensureAtlasWasm(); await viewVirus(parts[0], parts[2]); } else if (parts.length === 2) { await viewProtein(parts[0], parts[1], setId, q.get('iso')); } else await viewPair(parts[0], parts[1], parts[2], setId); }
     else if (await regDataset(parts[0])) {   // links from before the species pages: #/<screen>/<name>[/<name>]
       const d = await regDataset(parts[0]);
       if (parts.length === 1 || !d.species) { location.replace(`#/datasets/${d.id}`); return; }
@@ -9219,6 +9590,7 @@ async function route() {
     }
     else app.innerHTML = `<div class="empty">Nothing at “${esc(parts.join('/'))}”. <a href="#/">Go to the atlas home</a></div>`;
   } catch (e) { if (!stale(gen)) app.innerHTML = `<div class="empty">${esc(e.message || e)}</div>`; console.error(e); }
+  finally { clearTimeout(rbTimer); if (rb && !stale(gen)) rb.hidden = true; }
   if (stale(gen)) return;
   markNav(parts);
   if (stay) { window.scrollTo({ top: keepY, behavior: 'instant' }); holdTimer = setTimeout(() => { app.style.minHeight = ''; }, 4000); }
@@ -9241,14 +9613,14 @@ function atlasToMarkdown(d) {
     lines.push(`- **URL**: ${location.href}`);
     if (d.activeRegionQuery && d.activeRegionQuery.ok) {
       const rq = d.activeRegionQuery;
-      lines.push(`\n## Queried Region (\`${rq.query}\` at ${tierName(rq.cutoffFpr)}+, iLIS ≥ ${rq.cutoffILIS})`);
+      lines.push(`\n## Queried Region (\`${rq.query}\` at ${tierPlus(rq.cutoffFpr)}, iLIS ≥ ${rq.cutoffILIS})`);
       const spTxt = (rq.spans || []).map((s) => `${s.start === s.end ? s.start : `${s.start}-${s.end}`}${s.sequence ? ` (${s.sequence})` : ''}`).join(', ');
       lines.push(`- **Spans**: ${spTxt}${rq.domainContext ? ` · ${rq.domainContext}` : ''}${rq.plddt ? ` · AlphaFold DB pLDDT mean ${rq.plddt.mean.toFixed(1)} (${rq.plddt.min.toFixed(1)}–${rq.plddt.max.toFixed(1)})` : ''}`);
       lines.push(`- **Contact models (cLIR, PAE ≤ 12 Å & Cβ ≤ 8 Å)**: ${rq.clirModels} of ${rq.totalPassingModels} passing models (${(rq.clirPartners || []).length} partners)${(rq.clirPartners || []).length ? ': ' + rq.clirPartners.slice(0, 12).map((x) => `${x.gene} (${fN(x.bestILIS, 3)})`).join(', ') : ''}`);
       if ((rq.lirOnlyPartners || []).length) lines.push(`- **Local interaction residues only (LIR, PAE ≤ 12 Å)**: ${rq.lirOnlyPartners.length} partners: ${rq.lirOnlyPartners.slice(0, 10).map((x) => `${x.gene} (${fN(x.bestILIS, 3)})`).join(', ')}`);
     }
     if (d.clusters && d.clusters.length) {
-      lines.push(`\n## Predicted Binding-Site Clusters (${tierName(c.activeCutoffFpr || 10)}+, footprint = ≥ 30% of cluster models)`);
+      lines.push(`\n## Predicted Binding-Site Clusters (${tierPlus(c.activeCutoffFpr || 10)}, footprint = ≥ 30% of cluster models)`);
       for (const cl of d.clusters) {
         const fp = cl.footprintStretches && cl.footprintStretches.length ? cl.footprintStretches.join(', ') : 'none ≥ 30%';
         const tops = (cl.partners || []).slice(0, 8).map((x) => `${x.gene} (${fN(x.bestILIS, 3)})`).join(', ');
@@ -9356,14 +9728,37 @@ route();
 // Column headers stay in view while a long table scrolls under the page header (and a protein page's section bar). The
 // wrapper scrolls sideways, which stops CSS sticky, so the header cells are moved down instead, never past the last row.
 {
-  let raf = 0;
+  let raf = 0, lastY = window.scrollY;
   const pin = () => {
     raf = 0;
-    const line = Math.max(0, ...['.top', '.subnav'].map((q) => { const e = document.querySelector(q); return e ? e.getBoundingClientRect().bottom : 0; }));
+    const top = document.querySelector('.top'), sub = document.querySelector('.subnav');
+    if (window.innerWidth <= 760) {
+      const y = window.scrollY;
+      if (y <= 60 || y < lastY - 8) { top?.classList.remove('mob-hide'); sub?.classList.remove('mob-top'); }
+      else if (y > 80 && y > lastY + 8) { top?.classList.add('mob-hide'); sub?.classList.add('mob-top'); }
+      lastY = y;
+    } else if (top?.classList.contains('mob-hide')) {
+      top.classList.remove('mob-hide'); sub?.classList.remove('mob-top');
+    }
+    const line = Math.max(0, ...['.top', '.subnav'].map((q) => { const e = document.querySelector(q); return e && !e.classList.contains('mob-hide') ? e.getBoundingClientRect().bottom : 0; }));
     const ts = [...document.querySelectorAll('table.pt')];   // every measurement first, then every style change: one layout per frame, not one per table
-    const ys = ts.map((t) => { const r = t.getBoundingClientRect(), h = t.tHead ? t.tHead.offsetHeight : 0; return h && r.top < line ? Math.max(0, Math.min(line - r.top, r.height - 2 * h)) : 0; });
+    const ys = ts.map((t) => {
+      const r = t.getBoundingClientRect(), h = t.tHead ? t.tHead.offsetHeight : 0;
+      if (!h || r.top >= line) return 0;
+      let lastRowH = 32;
+      const tb = t.tBodies[0];
+      if (tb && tb.rows.length) {
+        for (let i = tb.rows.length - 1; i >= 0; i--) {
+          const tr = tb.rows[i];
+          if (!tr.hidden && tr.offsetHeight > 0) { lastRowH = Math.min(48, tr.offsetHeight); break; }
+        }
+      }
+      if (r.height < Math.max(3 * h, h + lastRowH + 24)) return 0;
+      return Math.max(0, Math.min(line - r.top, Math.max(0, r.height - h - lastRowH)));
+    });
     ts.forEach((t, n) => { t.style.setProperty('--hy', `${ys[n]}px`); t.classList.toggle('pinned', ys[n] > 0); });
   };
   const later = () => { if (!raf) raf = requestAnimationFrame(pin); };
   addEventListener('scroll', later, { passive: true }); addEventListener('resize', later);
+  if (typeof ResizeObserver === 'function' && app) new ResizeObserver(later).observe(app);
 }
