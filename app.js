@@ -2505,6 +2505,7 @@ async function ifaceView(host, { sp, P, O, pred, B, canvasId, foldSeq }) {
   if (lg) { const row = (t) => t.doms.length ? `<span><b>${esc(t.gene)}</b></span>${t.doms.map((d) => `<span><b>D${d.idx}</b> ${esc(d.name)} <span class="muted">(${d.start}–${d.end}${d.u0 != null && (d.u0 !== d.start || d.u1 !== d.end) ? `; ${d.u0}–${d.u1} in UniProt` : ''})</span></span>`).join('')}` : '';
     const h = [row(T[0]), row(T[1])].filter(Boolean); lg.innerHTML = h.length ? `<b>Domains</b> ${h.join('<span class="muted">·</span>')}` : ''; lg.hidden = !h.length; }
   if (T[0].doms.length || T[1].doms.length) host._redraw();
+  if (host._onDoms) host._onDoms(T);
 }
 function pearson(xs, ys) { const n = xs.length; if (n < 3) return NaN; let mx = 0, my = 0; for (let i = 0; i < n; i++) { mx += xs[i]; my += ys[i]; } mx /= n; my /= n;
   let sxy = 0, sxx = 0, syy = 0; for (let i = 0; i < n; i++) { const dx = xs[i] - mx, dy = ys[i] - my; sxy += dx * dy; sxx += dx * dx; syy += dy * dy; } return sxy / Math.sqrt(sxx * syy); }
@@ -3005,6 +3006,25 @@ let MONO_URLS = [];   // the pair page's two Mol* pages, freed when the next pai
 const SIMS = {};   // the running force layout of each network view: a redraw or a new page stops the old one instead of letting it tick on detached nodes
 const keepSim = (key, sim) => { if (SIMS[key] && SIMS[key] !== sim) SIMS[key].stop(); SIMS[key] = sim; return sim; };
 const stopSims = () => { for (const k of Object.keys(SIMS)) { SIMS[k].stop(); delete SIMS[k]; } };
+let L2D_CTRL = null;   // mounted 2D contact workbench on the pair page
+const L2D_KEYS = new Map();   // keysUrl -> Promise<object | null>
+const stopL2D = () => { if (L2D_CTRL) { try { L2D_CTRL.destroy(); } catch (_e) {} L2D_CTRL = null; } };
+function safeL2dUrl(raw) {
+  if (!raw) return '';
+  try {
+    const u = new URL(String(raw).trim(), location.href);
+    if (u.protocol === 'https:') return u.href;
+    if (u.protocol === 'http:' && (u.origin === location.origin || u.hostname === '127.0.0.1' || u.hostname === 'localhost')) return u.href;
+  } catch (_e) {}
+  return '';
+}
+function readL2dKeys(url) {
+  if (!url) return Promise.resolve(null);
+  if (!L2D_KEYS.has(url)) {
+    L2D_KEYS.set(url, fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null));
+  }
+  return L2D_KEYS.get(url);
+}
 const NEWTAB = '⌘-click (Mac) or Ctrl-click (Windows) opens it in a new tab';   // the builder's add and highlight modes, where a plain click does something else
 const openHash = (u) => { window.open(u, '_blank'); };   // a network click opens its page in a new tab: the network stays as it is (author, 2026-10-08)
 const shuffled = (n, rand) => { const o = [...Array(n).keys()]; if (rand) for (let i = n - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [o[i], o[j]] = [o[j], o[i]]; } return o; };   // 0..n-1, in a seeded order (index order without rand)
@@ -5989,7 +6009,7 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
   else if (setId) for (const id of sp.dsIds) { const TS = await setsOf(await dataset(id)).catch(() => null), S = TS && TS.byId.get(setId); if (S) { scope = setId; label = S.short; break; } }
   if (stale(gen)) return;
   const hqP = hashPath().q, scopeQ = scope ? `?set=${encodeURIComponent(scope)}` : '';
-  const qpP = new URLSearchParams(); if (scope) qpP.set('set', scope); for (const k of ['cut', 'rank', 'resA', 'resB']) if (hqP.get(k)) qpP.set(k, hqP.get(k));
+  const qpP = new URLSearchParams(); if (scope) qpP.set('set', scope); for (const k of ['cut', 'rank', 'resA', 'resB', 'l2d']) if (hqP.get(k)) qpP.set(k, hqP.get(k));
   if (P.key !== q1 || (O0 && O0.key !== q2)) { location.replace(`#/${sp.id}/${P.key}/${O0 ? O0.key : q2}${qpP.toString() ? `?${qpP}` : ''}`); return; }
   const O = O0 || { key: q2, gene: q2, name: '', acc: '', clen: 0, len: 0, occ: [], id: q2 };
   recentPush({ hash: `#/${sp.id}/${P.key}/${O.key}${scopeQ}`, spId: sp.id, spLabel: spName(sp.reg.label), title: `${P.gene} × ${O.gene}`, nm: 'pair', ct: '', sub: `${P.acc || P.key} · ${O.acc || O.key}` });
@@ -6056,9 +6076,11 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
       <div class="pager"><button class="more" type="button" id="models-pdq" aria-expanded="false">Show pDockQ, LIpDockQ, pDockQ2 and LIpDockQ2</button>${fold ? `<button class="more" type="button" id="models-more" aria-expanded="false">Show the ${fmtInt(nBelow)} model${nBelow === 1 ? '' : 's'} below ${tierName(CUTP)} cutoff (iLIS ${CUT[CUTP]})</button>` : ''}${consPreds.length && !consOnly ? `<button class="more" type="button" id="models-cons" aria-expanded="false">Show the ${fmtInt(consPreds.length)} construct model${consPreds.length === 1 ? '' : 's'} (not counted)</button>` : ''}</div></div>
     <div class="card" id="c-mono"><div class="card-head"><div><h2>Interaction residues in 3D${tipQ("Interaction and contact residues are mapped from the model selected in Ranked models onto each protein's own AlphaFold DB monomer structure.")}</h2><div class="muted">Standalone AlphaFold DB monomers (not docked)</div></div></div>
       <div class="mbar mono-toolbar" id="mono-bar"></div>
+      <div class="mono-2d-bar" id="mono-2d-bar" hidden></div>
       <div class="mono-grid">${[['q', P], ['p', O]].map(([k, R]) => `<div class="mono"><div class="mono-head" id="mono-${k}-head"></div><div class="viewer3d"><iframe id="mono-${k}" sandbox="allow-scripts allow-downloads" title="3D structure of ${esc(R.gene)}"></iframe><div class="v3d-msg" id="mono-${k}-msg">The AlphaFold DB model of ${esc(R.gene)} loads when this card comes into view.</div></div></div>`).join('')}</div>
       <div class="legend" id="mono-key" style="margin-top:8px"></div>
       <div class="mono-dl" id="mono-dl"><span class="muted">Download</span>${[['q', P], ['p', O]].map(([k, R]) => `<span class="mono-dl-p"><b style="color:var(--${k === 'q' ? 'query' : 'partner'}-t)">${esc(R.gene)}</b><button type="button" class="more" data-dl="${k}" disabled>model (.cif)</button><button type="button" class="more" data-dl="${k}-cxc" disabled title="a ChimeraX script that opens this AlphaFold DB model and colors it as shown here">ChimeraX script (.cxc)</button></span>`).join('')}</div></div>
+    <div class="card" id="c-pair-2d" hidden></div>
     <div class="card" id="c-pair-res"><div class="card-head"><h2>Interaction residues</h2><div class="controls" style="margin:0"><label class="xt" title="mark a residue, range (10-19), comma-separated spans or motif on ${esc(P.gene)}">${esc(P.gene)} res <input type="text" id="pair-res-a" placeholder="10-19 or motif" spellcheck="false" autocomplete="off" style="width:124px" value="${esc(hasResQ(parseRes(hqP.get('resA'))) ? resLabel(parseRes(hqP.get('resA'))) : '')}"></label><label class="xt" title="mark a residue, range (10-19), comma-separated spans or motif on ${esc(O.gene)}">${esc(O.gene)} res <input type="text" id="pair-res-b" placeholder="10-19 or motif" spellcheck="false" autocomplete="off" style="width:124px" value="${esc(hasResQ(parseRes(hqP.get('resB'))) ? resLabel(parseRes(hqP.get('resB'))) : '')}"></label><select id="model-pick" aria-label="Model" style="font:13px var(--sans);padding:5px 8px;border:1px solid var(--line);border-radius:7px">${rowsP.map((p, i) =>
         `<option value="${i}">${esc(lab(p))}${consSet.has(p) && !consOnly ? ' (construct)' : ''} · rank ${tRank(p)}${Number.isFinite(p.model) ? ` · model ${p.model}` : ''} · iLIS ${fmtNum(p.iLIS, 3)}</option>`).join('')}</select></div></div>
       <div class="legend" id="iface-key" style="margin:2px 0 12px"></div>
@@ -6136,7 +6158,9 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
     const cp = $('#pair-res-copy'); if (cp) cp.onclick = (e) => { navigator.clipboard && navigator.clipboard.writeText(location.href).then(() => { e.target.textContent = 'Copied'; }, () => {}); };
     if (!pairResScrolled && (hqP.get('resA') || hqP.get('resB'))) { pairResScrolled = true; $('#c-pair-res').scrollIntoView({ behavior: 'auto', block: 'start' }); }
   };
+  let _l2dStarted = false, _l2dResOwned = false;
   const setPairRes = (side, val) => {
+    _l2dResOwned = false;
     if (side === 'B') { RESB = parseRes(val); if ($('#pair-res-b')) $('#pair-res-b').value = hasResQ(RESB) ? resLabel(RESB) : ''; }
     else { RESA = parseRes(val); if ($('#pair-res-a')) $('#pair-res-a').value = hasResQ(RESA) ? resLabel(RESA) : ''; }
     pairResScrolled = true; syncPairUrl(); renderPairResLook();
@@ -6214,6 +6238,7 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
           resA: hasResQ(RESA) ? ATLAS_STATE.queryRegion(resLabel(RESA), { side: 'A' }) : null,
           resB: hasResQ(RESB) ? ATLAS_STATE.queryRegion(resLabel(RESB), { side: 'B' }) : null
         } : null,
+        contacts2D: L2D_CTRL ? L2D_CTRL.getSummary() : null,
         models: allModels
       };
     }
@@ -6227,7 +6252,7 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
     ['#cfd8dc', '#546e7a', '#f8bbd0', '#c2185b', 'Slate / Rose'], ['#c5cae9', '#303f9f', '#ffe0b2', '#e65100', 'Indigo / Tangerine'], ['#a8d5ba', '#2e7d32', '#ef9a9a', '#c62828', 'Green / Red'],
     ['#4DD0E1', '#1A237E', '#FFAB91', '#B71C1C', 'Cyan / Navy / Peach / Crimson'], ['#81D4FA', '#283593', '#EF9A9A', '#C62828', 'Sky / Indigo / Salmon / Red'], ['#AED581', '#1B5E20', '#FFD54F', '#B71C1C', 'Lime / Forest / Gold / Maroon'],
     ['#80CBC4', '#004D40', '#FFCC80', '#BF360C', 'Mint / DarkTeal / Apricot / Burnt'], ['#CE93D8', '#4A148C', '#FFF176', '#E65100', 'Orchid / Purple / Yellow / Fire'], ['#BBDEFB', '#0D47A1', '#A5D6A7', '#F4511E', 'Blue / Navy / Sage / Ember']];
-  const MONO = { mode: 'lir', T: null, pal: 0, shade: 'grad', more: false, gap: 10, seg: 3, complete: true, gray: true }, CIFS = new Map();   // CIFS: cifUrl → its text, so a pair with itself reads its model once
+  const MONO = { mode: 'lir', T: null, pal: 0, shade: 'grad', more: false, gap: 10, seg: 3, complete: true, gray: true, focus2D: null }, CIFS = new Map();   // CIFS: cifUrl → its text, so a pair with itself reads its model once
   const MS = Object.fromEntries([['q', P], ['p', O]].map(([k, R]) => [k, { k, i: k === 'q' ? 0 : 1, R, frame: `mono-${k}`, entry: null, plddt: null, doms: null, map: null, mapOK: false, placed: '', shown: false, ready: false }]));
   const G0 = '#E0E0E0', MONO_THICK = 1.8;   // the gray cartoon; the interaction residues' cartoon, this many times as thick
   const tint = (h, t) => '#' + [1, 3, 5].map((j) => Math.round(255 - (255 - parseInt(h.slice(j, j + 2), 16)) * t).toString(16).padStart(2, '0')).join('');   // toward white: t of the color's depth kept
@@ -6269,8 +6294,14 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
     if (MONO.mode === 'plddt' && s.plddt) { for (let sr = 1; sr <= N; sr++) { const v = s.plddt.get('A:' + sr); if (v != null) at[sr] = plddtCol(v); } }
     else if (MONO.mode === 'dom') { (s.doms || []).forEach((d) => { for (let sr = Math.max(1, d.start); sr <= Math.min(N, d.end); sr++) if (at[sr] === G0) at[sr] = d.col; }); }   // the model is the accession's UniProt sequence, the domains' own numbering
     else if (t && s.mapOK) { const [cl, cc] = palCols(s), sh = monoShown(s);
-      if (!MONO.complete) at.fill(null); else if (!MONO.gray) at.fill(cl);   // LIR only, or every residue in the LIR color: LIVIA's other two displays
-      for (const r of sh.shown) put(r, cl); for (const r of sh.contacts) put(r, cc); }
+      if (MONO.focus2D) { const sel = s.i ? MONO.focus2D.setB : MONO.focus2D.setA;
+        if (!MONO.complete) at.fill(null); else if (!MONO.gray) at.fill(tint(cc, 0.16));
+        for (const r of sh.shown) put(r, tint(cc, 0.24));
+        for (const r of sel) put(r, cc);
+      } else {
+        if (!MONO.complete) at.fill(null); else if (!MONO.gray) at.fill(cl);   // LIR only, or every residue in the LIR color: LIVIA's other two displays
+        for (const r of sh.shown) put(r, cl); for (const r of sh.contacts) put(r, cc);
+      } }
     const byColor = {}; let r = 1;
     while (r <= N) { const c = at[r]; let e = r; while (e < N && at[e + 1] === c) e++; if (c) (byColor[c] ||= []).push({ start: r, end: e }); r = e + 1; }
     return Object.entries(byColor).map(([color, ranges]) => ({ chain: 'A', ranges, color }));
@@ -6279,7 +6310,8 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
     const h = $(`#${s.frame}-head`); if (!h) return; const t = MONO.T && MONO.T[s.i];
     let tail = '';
     if (s.entry && t && s.mapOK && MONO.mode === 'lir') { const nl = t.lir.length, nc = t.clir.length, sh = monoShown(s), pl = t.lir.filter((r) => onModel(s, r)).length;
-      tail = ` · ${fmtInt(nl)} interaction residue${nl === 1 ? '' : 's'}, ${fmtInt(nc)} of them contact${nc === 1 ? '' : 's'}${sh.kept.size < nl ? `; ${fmtInt(sh.kept.size)} in segments of ${MONO.seg} or more` : ''}${pl < nl ? `; ${fmtInt(pl)} of the ${fmtInt(nl)} lie on this model` : ''}`; }
+      const f2d = MONO.focus2D ? (s.i ? MONO.focus2D.setB : MONO.focus2D.setA) : null;
+      tail = ` · ${fmtInt(nl)} interaction residue${nl === 1 ? '' : 's'}, ${fmtInt(nc)} of them contact${nc === 1 ? '' : 's'}${sh.kept.size < nl ? `; ${fmtInt(sh.kept.size)} in segments of ${MONO.seg} or more` : ''}${pl < nl ? `; ${fmtInt(pl)} of the ${fmtInt(nl)} lie on this model` : ''}${f2d ? ` · 2D highlight: ${fmtInt(f2d.size)} aa` : ''}`; }
     else if (s.entry && MONO.mode === 'dom') tail = s.doms ? ` · ${s.doms.length ? `${fmtInt(s.doms.length)} domain${s.doms.length === 1 ? '' : 's'}` : 'no domain annotated'}` : ' · reading its domains…';
     else if (s.placed && MONO.mode !== 'plddt') tail = ` · <span class="res-warn">${esc(s.placed)}</span>`;
     const id = monoId(s);
@@ -6349,7 +6381,7 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
   }
   function monoSend(s) {   // LIVIA's color message (applyColorsToMolstarFrame), the interaction residues' cartoon thicker: a short stretch on a thin loop shows without atoms (the author, 2026-10-16)
     const f = document.getElementById(s.frame); if (!f || !f.contentWindow) return;
-    const mvs = buildMvsJson(monoComps(s), 'mmcif'), hot = new Set(MONO.mode === 'lir' && !(MONO.complete && !MONO.gray) ? (['faint', 'clir'].includes(MONO.shade) ? palCols(s).slice(1) : palCols(s)) : []);
+    const mvs = buildMvsJson(monoComps(s), 'mmcif'), hot = new Set(MONO.mode === 'lir' && !(MONO.complete && !MONO.gray) ? (MONO.focus2D || ['faint', 'clir'].includes(MONO.shade) ? palCols(s).slice(1) : palCols(s)) : []);
     const walk = (n) => { if (!n || typeof n !== 'object') return;
       if (n.kind === 'representation' && n.params && n.params.type === 'cartoon' && (n.children || []).some((c) => c.kind === 'color' && hot.has(c.params.color))) n.params.size_factor = MONO_THICK;
       (n.children || []).forEach(walk); };
@@ -6419,7 +6451,146 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
     const url = URL.createObjectURL(new Blob([page], { type: 'text/html' })); MONO_URLS.push(url);
     $(`#${s.frame}`).src = url; s.shown = true; s.loading = false; monoMsg(s, '');
   }
-  $('#iface')._onIface = (T) => { MONO.T = T; renderPairResLook(); for (const s of [MS.q, MS.p]) { if (s.entry) monoMap(s); monoRecolor(s); } };   // a model selected (a Ranked models row or the menu): both structures follow it
+  const renderMono2DBar = () => {
+    const bar = $('#mono-2d-bar'); if (!bar) return;
+    if (!MONO.focus2D) { bar.hidden = true; bar.innerHTML = ''; return; }
+    bar.hidden = false;
+    bar.innerHTML = `<span class="mono-2d-pill"><b>2D highlight:</b> ${esc(MONO.focus2D.label)} · ${fmtInt(MONO.focus2D.setA.size)} ${esc(P.gene)}, ${fmtInt(MONO.focus2D.setB.size)} ${esc(O.gene)} aa <button type="button" class="mono-2d-x" id="mono-2d-clear" title="Clear 2D highlight on 3D monomers">×</button></span>`;
+    const clr = $('#mono-2d-clear');
+    if (clr) clr.onclick = () => clear2DSelection(true);
+  };
+  const set2DSelection = ({ residuesA, residuesB, spansA, spansB, label, pinnedContact }) => {
+    MONO.focus2D = { setA: new Set(residuesA || []), setB: new Set(residuesB || []), label: label || '2D selection' };
+    renderMono2DBar();
+    monoRecolor(MS.q); monoRecolor(MS.p);
+    if (pinnedContact != null && residuesA && residuesA.length === 1 && residuesB && residuesB.length === 1 && typeof focusMolstarResidue === 'function') {
+      [[MS.q, residuesA[0]], [MS.p, residuesB[0]]].forEach(([s, r]) => {
+        if (s.shown && s.ready && s.entry && s.mapOK) { const sr = onModel(s, r); if (sr) focusMolstarResidue(s.frame, 'A', sr); }
+      });
+    }
+    _l2dResOwned = true;
+    RESA = parseRes(spansA || ''); RESB = parseRes(spansB || '');
+    if ($('#pair-res-a')) $('#pair-res-a').value = hasResQ(RESA) ? resLabel(RESA) : '';
+    if ($('#pair-res-b')) $('#pair-res-b').value = hasResQ(RESB) ? resLabel(RESB) : '';
+    pairResScrolled = true;
+    renderPairResLook();
+  };
+  const clear2DSelection = (fromMono = false) => {
+    MONO.focus2D = null;
+    renderMono2DBar();
+    monoRecolor(MS.q); monoRecolor(MS.p);
+    if (_l2dResOwned) {
+      _l2dResOwned = false;
+      RESA = parseRes(''); RESB = parseRes('');
+      if ($('#pair-res-a')) $('#pair-res-a').value = '';
+      if ($('#pair-res-b')) $('#pair-res-b').value = '';
+      renderPairResLook();
+    }
+    if (fromMono && L2D_CTRL) L2D_CTRL.clearSelection();
+  };
+  const hover2DOn3D = (pair) => {
+    if (typeof highlightMolstarResidue !== 'function') return;
+    if (!pair) {
+      if (_monoHov) { _monoHov = ''; for (const s of [MS.q, MS.p]) if (s.shown && s.ready) highlightMolstarResidue(s.frame, null); }
+      return;
+    }
+    _monoHov = `2d:${pair.resA}:${pair.resB}`;
+    [[MS.q, pair.resA], [MS.p, pair.resB]].forEach(([s, r]) => {
+      if (!s.shown || !s.ready || !s.entry || !s.mapOK) return;
+      const sr = onModel(s, r);
+      highlightMolstarResidue(s.frame, sr ? 'A' : null, sr || null);
+    });
+  };
+  const resolveL2dSources = () => {
+    const out = [];
+    const rawQ = hqP.get('l2d') || new URLSearchParams(location.search).get('l2d') || '';
+    const qUrl = safeL2dUrl(rawQ);
+    if (qUrl) {
+      const base = qUrl.endsWith('/') ? qUrl : qUrl + '/';
+      out.push({ url: base, fallback: null, keysUrl: base + 'l2d_keys.json', manifestUrl: base + 'l2d_manifest.json', label: 'Preview pack', isPreview: true });
+    }
+    const dsList = (REG && REG.datasets) || [];
+    const seen = new Set();
+    for (const p of part.preds) {
+      const id = sp.dsIds[p.di];
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const reg = dsList.find((x) => x.id === id);
+      if (reg && reg.l2d && reg.l2d.url) {
+        const u = safeL2dUrl(reg.l2d.url);
+        if (u) out.push({
+          url: u.endsWith('/') ? u : u + '/',
+          fallback: reg.l2d.fallback || null,
+          keysUrl: reg.l2d.keys ? new URL(reg.l2d.keys, location.href).href : '',
+          manifestUrl: '',
+          label: reg.short || reg.id,
+          isPreview: false,
+        });
+      }
+    }
+    return out;
+  };
+  const lookupL2dInSource = async (src, seqA, seqB) => {
+    if (!window.L2D) return null;
+    const keys = src.keysUrl ? await readL2dKeys(src.keysUrl) : null;
+    if (stale(gen)) return null;
+    const toList = (v) => (Array.isArray(v) ? v : typeof v === 'string' && v ? [v] : []);
+    if (keys) {
+      const hsA = toList(keys[P.key] || keys[P.acc]);
+      const hsB = toList(keys[O.key] || keys[O.acc]);
+      for (const ha of hsA) {
+        for (const hb of hsB) {
+          const dec = await L2D.fetchPairByHashWithFallback(src.url, src.fallback, ha, hb).catch(() => null);
+          if (stale(gen)) return null;
+          if (dec && dec.n > 0) return dec;
+        }
+      }
+    }
+    if (seqA && seqB) {
+      const dec = await L2D.fetchPairWithFallback(src.url, src.fallback, seqA, seqB).catch(() => null);
+      if (stale(gen)) return null;
+      if (dec && dec.n > 0) return dec;
+    }
+    return null;
+  };
+  const initPair2D = async (T) => {
+    if (_l2dStarted || !window.L2D || !T || T.length < 2) return;
+    const srcs = resolveL2dSources();
+    if (!srcs.length) return;
+    _l2dStarted = true;
+    const card2d = $('#c-pair-2d');
+    if (!card2d) return;
+    for (const src of srcs) {
+      const dec = await lookupL2dInSource(src, T[0].seq, T[1].seq);
+      if (stale(gen)) return;
+      if (!dec) continue;
+      let srcLbl = src.label;
+      if (src.isPreview && dec.meta && Number.isFinite(dec.meta.bestIlis) && Math.abs(dec.meta.bestIlis - part.best) > 0.025) {
+        srcLbl = `${src.label} · L2D3 iLIS ${dec.meta.bestIlis.toFixed(3)}`;
+      }
+      stopL2D();
+      card2d.hidden = false;
+      L2D_CTRL = L2D.mountPairCard(card2d, {
+        data: dec,
+        meta: {
+          geneA: P.gene, geneB: O.gene, accA: P.acc || '', accB: O.acc || '',
+          lenA: T[0].len || P.clen || (T[0].seq || '').length,
+          lenB: T[1].len || oLen || (T[1].seq || '').length,
+          seqA: T[0].seq || '', seqB: T[1].seq || '',
+          domainsA: T[0].doms || [], domainsB: T[1].doms || [],
+          bestIlis: part.best, sourceLabel: srcLbl,
+        },
+        showTip, hideTip, tipQ,
+        onSelect3D: set2DSelection,
+        onHover3D: hover2DOn3D,
+        onClear3D: () => clear2DSelection(false),
+      });
+      mountSections();
+      return;
+    }
+  };
+  $('#iface')._onIface = (T) => { MONO.T = T; renderPairResLook(); for (const s of [MS.q, MS.p]) { if (s.entry) monoMap(s); monoRecolor(s); } initPair2D(T); };   // a model selected (a Ranked models row or the menu): both structures follow it
+  $('#iface')._onDoms = (T) => { if (L2D_CTRL && T && T.length === 2) L2D_CTRL.setDomains(T[0].doms || [], T[1].doms || []); };
   let _monoHov = '';
   $('#iface')._onResHover = (idx, r) => {
     if (typeof highlightMolstarResidue !== 'function') return;
@@ -9702,7 +9873,7 @@ async function route() {
   if (stay) app.style.minHeight = `${app.offsetHeight}px`; else { app.style.minHeight = ''; window.scrollTo(0, 0); }
   hideTip(); window.onresize = null;
   document.title = 'LIVIA Atlas';
-  stopClip(); stopSims();
+  stopClip(); stopSims(); stopL2D();
   try {
     await registry();
     if (stale(gen)) return;
@@ -9801,6 +9972,18 @@ function atlasToMarkdown(d) {
         if (!rq) continue;
         if (!rq.ok) lines.push(`- **${rq.gene} \`${rq.query}\`**: ${rq.reason}`);
         else lines.push(`- **${rq.gene} \`${rq.query}\`**: selected model cLIR ${rq.selectedModelCLIR.length} aa, LIR ${rq.selectedModelLIR.length} aa · across ${rq.totalModels} model${rq.totalModels === 1 ? '' : 's'}: ${rq.clirModels} with cLIR, ${rq.lirModels} with LIR`);
+      }
+    }
+    if (d.contacts2D && d.contacts2D.totalContacts > 0) {
+      const c2 = d.contacts2D;
+      lines.push(`\n## 2D Residue-Pair Contacts`);
+      lines.push(`- **Filtered contacts**: ${c2.filteredContacts} of ${c2.totalContacts} pairs (≥${c2.minModels}/5 models, PAE ≤ ${Number(c2.maxPae).toFixed(1)} Å) · **Patches**: ${c2.nPatches}`);
+      if (c2.patches && c2.patches.length) {
+        lines.push(`| Patch | ${a.gene} span | ${b.gene} span | Pairs | Mean PAE | A→B / B→A | Max models |`);
+        lines.push('|---|---|---|---:|---:|---:|---:|');
+        for (const p of c2.patches.slice(0, 8)) {
+          lines.push(`| ${p.id} | ${p.spanA} (${p.domainA}) | ${p.spanB} (${p.domainB}) | ${p.contacts} | ${Number(p.meanPae).toFixed(1)} Å | ${Number(p.meanPaeAB).toFixed(1)} / ${Number(p.meanPaeBA).toFixed(1)} Å | ${p.maxModels}/5 |`);
+        }
       }
     }
     if (d.models && d.models.length) {

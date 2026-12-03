@@ -1,0 +1,2556 @@
+/*!
+ * l2d.js: zero-dependency browser + Node (>=18) client and Hybrid 2D Contact Workbench
+ * for LIVIA Atlas L2DP v1 static HTTP Range packfiles.
+ *
+ * Protocol:
+ *   l2d_index.bin   1,056-byte header (32-byte fixed header + 256 x uint32 bucket table)
+ *                   + sorted 40-byte entries [+ optional 24-byte fence keys]
+ *   l2d_pack.bin    concatenated L23Z blobs (zlib, RFC 1950)
+ *
+ * Decoding mirrors LIVIA python/lis.py:unpack_l2d2_1aa() bit for bit using float32 rounding.
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.L2D = api;
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  const HEADER_BYTES = 1056;
+  const FENCE_KEY_BYTES = 24;
+  const DIRECT_BUCKET_MAX_BYTES = 16384;
+  const ENTRY_BYTES = 40;
+  const FLAG_STORED_TRANSPOSED = 0x01;
+  const f32 = Math.fround;
+
+  // ---------------------------------------------------------------- SHA-256 (Web Crypto + pure-JS fallback)
+  const K256 = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ]);
+
+  function sha256PureJs(bytes) {
+    const len = bytes.length, bitLenHi = Math.floor(len / 0x20000000), bitLenLo = (len << 3) >>> 0;
+    const padded = new Uint8Array(((len + 9 + 63) >> 6) << 6);
+    padded.set(bytes); padded[len] = 0x80;
+    const dv = new DataView(padded.buffer);
+    dv.setUint32(padded.length - 8, bitLenHi, false); dv.setUint32(padded.length - 4, bitLenLo, false);
+    const H = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+    const W = new Uint32Array(64);
+    for (let off = 0; off < padded.length; off += 64) {
+      for (let t = 0; t < 16; t++) W[t] = dv.getUint32(off + 4 * t, false);
+      for (let t = 16; t < 64; t++) {
+        const a = W[t - 15], b = W[t - 2];
+        const s0 = ((a >>> 7) | (a << 25)) ^ ((a >>> 18) | (a << 14)) ^ (a >>> 3);
+        const s1 = ((b >>> 17) | (b << 15)) ^ ((b >>> 19) | (b << 13)) ^ (b >>> 10);
+        W[t] = (W[t - 16] + s0 + W[t - 7] + s1) >>> 0;
+      }
+      let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+      for (let t = 0; t < 64; t++) {
+        const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        const ch = (e & f) ^ (~e & g);
+        const t1 = (h + S1 + ch + K256[t] + W[t]) >>> 0;
+        const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        const mj = (a & b) ^ (a & c) ^ (b & c);
+        const t2 = (S0 + mj) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+      H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+    }
+    const out = new Uint8Array(32), odv = new DataView(out.buffer);
+    for (let i = 0; i < 8; i++) odv.setUint32(4 * i, H[i], false);
+    return out;
+  }
+
+  const toHex = (u8) => Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('');
+  const subtle = (typeof crypto !== 'undefined' && crypto && crypto.subtle) ? crypto.subtle : null;
+
+  async function seqHash(seq, molType = 'protein', opts = {}) {
+    const bytes = new TextEncoder().encode(`${molType}:${seq}`);
+    let digest;
+    if (subtle && !opts.forcePureJs) {
+      try { digest = new Uint8Array(await subtle.digest('SHA-256', bytes)); } catch (_e) { digest = null; }
+    }
+    if (!digest) digest = sha256PureJs(bytes);
+    return toHex(digest).slice(0, 24);
+  }
+
+  const hexToBytes = (hex) => {
+    const u = new Uint8Array(hex.length >> 1);
+    for (let i = 0; i < u.length; i++) u[i] = parseInt(hex.substr(2 * i, 2), 16);
+    return u;
+  };
+  function cmpBytes(a, aOff, b, bOff, n) {
+    for (let i = 0; i < n; i++) { const d = a[aOff + i] - b[bOff + i]; if (d) return d; }
+    return 0;
+  }
+
+  // ---------------------------------------------------------------- HTTP Range layer
+  const stats = { requests: [], bytes: 0, reset() { this.requests.length = 0; this.bytes = 0; } };
+
+  async function rangeRead(url, start, length, opts = {}) {
+    const fetchFn = opts.fetch || fetch;
+    const t0 = (typeof performance !== 'undefined' ? performance : Date).now();
+    const end = start + length - 1;
+    const res = await fetchFn(url, { headers: { Range: `bytes=${start}-${end}` }, cache: 'no-store', signal: opts.signal });
+    if (res.status !== 206) {
+      try { if (res.body && res.body.cancel) res.body.cancel(); } catch (_e) {}
+      throw Object.assign(new Error(`L2D: expected HTTP 206 for ${url} bytes=${start}-${end}, got ${res.status}`), { status: res.status });
+    }
+    const buf = new Uint8Array(await res.arrayBuffer());
+    if (buf.length !== length) throw new Error(`L2D: short Range read on ${url} (${buf.length} of ${length} bytes)`);
+    const ms = (typeof performance !== 'undefined' ? performance : Date).now() - t0;
+    const rec = { url, start, end, bytes: buf.length, status: res.status, ms: Math.round(ms * 10) / 10, contentRange: res.headers.get('Content-Range') };
+    stats.requests.push(rec); stats.bytes += buf.length;
+    if (typeof opts.onRequest === 'function') opts.onRequest(rec);
+    return buf;
+  }
+
+  const joinUrl = (base, file) => (base.endsWith('/') ? base : base + '/') + file;
+  const urlsOf = (base) => (typeof base === 'string'
+    ? { key: base, index: joinUrl(base, 'l2d_index.bin'), pack: joinUrl(base, 'l2d_pack.bin') }
+    : { key: base.index, index: base.index, pack: base.pack });
+  const HEADERS = new Map();
+  const BUCKETS = new Map();
+  const lru = (key, make) => {
+    if (!BUCKETS.has(key)) {
+      const p = make();
+      p.catch(() => BUCKETS.delete(key));
+      BUCKETS.set(key, p);
+      if (BUCKETS.size > 1024) BUCKETS.delete(BUCKETS.keys().next().value);
+    }
+    return BUCKETS.get(key);
+  };
+
+  function readHeader(baseUrl, opts = {}) {
+    const hk = urlsOf(baseUrl).key;
+    if (!HEADERS.has(hk)) {
+      const p = rangeRead(urlsOf(baseUrl).index, 0, HEADER_BYTES, opts).then((u8) => {
+        const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+        const magic = String.fromCharCode(u8[0], u8[1], u8[2], u8[3]);
+        if (magic !== 'L2DI') throw new Error(`L2D: bad index magic ${JSON.stringify(magic)}`);
+        const version = dv.getUint16(4, true), entryBytes = dv.getUint16(6, true);
+        if (version !== 1 || entryBytes !== ENTRY_BYTES) throw new Error(`L2D: unsupported index v${version} / entry ${entryBytes} B`);
+        const nPairs = dv.getUint32(8, true), bucketOff = dv.getUint32(20, true);
+        const buckets = new Uint32Array(257);
+        for (let b = 0; b < 256; b++) buckets[b] = dv.getUint32(bucketOff + 4 * b, true);
+        buckets[256] = nPairs;
+        return {
+          magic, version, entryBytes, nPairs,
+          paeCutoff: dv.getUint16(12, true) / 100, cbCutoff: dv.getUint16(14, true) / 100,
+          flags: dv.getUint16(16, true), fenceShift: dv.getUint16(18, true), bucketOffset: bucketOff,
+          fenceOffset: HEADER_BYTES + nPairs * ENTRY_BYTES,
+          packBytes: Number(dv.getBigUint64(24, true)), buckets,
+        };
+      });
+      p.catch(() => HEADERS.delete(hk));
+      HEADERS.set(hk, p);
+    }
+    return HEADERS.get(hk);
+  }
+
+  const idxUrl = (baseUrl) => urlsOf(baseUrl).index;
+  const readEntries = (baseUrl, lo, hi, opts) => lru(`${urlsOf(baseUrl).key}|e${lo}-${hi}`, () => (
+    hi > lo ? rangeRead(idxUrl(baseUrl), HEADER_BYTES + lo * ENTRY_BYTES, (hi - lo) * ENTRY_BYTES, opts) : Promise.resolve(new Uint8Array(0))
+  ));
+
+  async function locatePage(baseUrl, hdr, key, opts) {
+    const b = key[0];
+    let lo = hdr.buckets[b], hi = hdr.buckets[b + 1];
+    if (hi <= lo) return { lo, hi, bytes: new Uint8Array(0), usedFence: false };
+    const strategy = opts.strategy || 'auto';
+    const useFence = hdr.fenceShift > 0 && (strategy === 'fence' || (strategy === 'auto' && (hi - lo) * ENTRY_BYTES > DIRECT_BUCKET_MAX_BYTES));
+    if (useFence) {
+      const S = 2 ** hdr.fenceShift, f0 = Math.ceil(lo / S), f1 = Math.ceil(hi / S);
+      let pLo = lo, pHi = hi;
+      if (f1 > f0) {
+        const fence = await lru(`${urlsOf(baseUrl).key}|f${f0}-${f1}`, () => rangeRead(idxUrl(baseUrl), hdr.fenceOffset + f0 * FENCE_KEY_BYTES, (f1 - f0) * FENCE_KEY_BYTES, opts));
+        let a = 0, z = f1 - f0 - 1, best = -1;
+        while (a <= z) {
+          const mid = (a + z) >> 1;
+          if (cmpBytes(fence, mid * FENCE_KEY_BYTES, key, 0, FENCE_KEY_BYTES) <= 0) { best = mid; a = mid + 1; }
+          else z = mid - 1;
+        }
+        if (best < 0) { pLo = lo; pHi = Math.min(hi, f0 * S); }
+        else { pLo = (f0 + best) * S; pHi = Math.min(hi, (f0 + best + 1) * S); }
+      }
+      lo = pLo; hi = pHi;
+    }
+    return { lo, hi, bytes: await readEntries(baseUrl, lo, hi, opts), usedFence: useFence };
+  }
+
+  async function findEntry(baseUrl, hashA, hashB, opts = {}) {
+    const a = hashA.toLowerCase(), b = hashB.toLowerCase();
+    const querySwapped = a > b;
+    const h1 = hexToBytes(querySwapped ? b : a), h2 = hexToBytes(querySwapped ? a : b);
+    const hdr = await readHeader(baseUrl, opts);
+    const key = new Uint8Array(24); key.set(h1, 0); key.set(h2, 12);
+    const page = await locatePage(baseUrl, hdr, key, opts), bucket = page.bytes;
+    let lo = 0, hi = bucket.length / ENTRY_BYTES - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1, off = mid * ENTRY_BYTES;
+      let c = cmpBytes(bucket, off, h1, 0, 12);
+      if (!c) c = cmpBytes(bucket, off + 12, h2, 0, 12);
+      if (!c) {
+        const dv = new DataView(bucket.buffer, bucket.byteOffset + off, ENTRY_BYTES);
+        const flags = dv.getUint8(38);
+        return {
+          header: hdr,
+          offset: Number(dv.getBigUint64(24, true)), length: dv.getUint32(32, true),
+          nContacts: dv.getUint16(36, true), flags, bestIlis: dv.getUint8(39) / 255,
+          storedTransposed: !!(flags & FLAG_STORED_TRANSPOSED), querySwapped, usedFence: page.usedFence, entryIndex: page.lo + mid,
+          transpose: !!(flags & FLAG_STORED_TRANSPOSED) !== querySwapped,
+        };
+      }
+      if (c < 0) lo = mid + 1; else hi = mid - 1;
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------------- Decoding
+  async function inflateZlib(u8) {
+    if (typeof DecompressionStream !== 'undefined') {
+      const ds = new DecompressionStream('deflate');
+      const stream = new Blob([u8]).stream().pipeThrough(ds);
+      return new Uint8Array(await new Response(stream).arrayBuffer());
+    }
+    if (typeof require === 'function') return new Uint8Array(require('zlib').inflateSync(u8));
+    throw new Error('L2D: no DecompressionStream available to inflate L23Z blobs');
+  }
+
+  function emptyDecoded(paeCutoff) {
+    const I = () => new Int32Array(0), F = () => new Float32Array(0);
+    return { n: 0, paeCutoff, transposed: false, res_i: I(), res_j: I(), rank_mask: I(), n_ranks: I(), clis: F(), clis_ij: F(), clis_ji: F(), pae: F(), pae_ij: F(), pae_ji: F(), plddt_i: F(), plddt_j: F() };
+  }
+
+  async function decodeBlob(u8, paeCutoff = 12, transpose = false) {
+    if (!(u8 instanceof Uint8Array)) u8 = new Uint8Array(u8);
+    if (u8.length < 8) return emptyDecoded(paeCutoff);
+    const magic = String.fromCharCode(u8[0], u8[1], u8[2], u8[3]);
+    const n = new DataView(u8.buffer, u8.byteOffset + 4, 4).getUint32(0, true);
+    if (magic !== 'L23Z' && magic !== 'L22Z') throw new Error(`L2D: unsupported blob magic ${JSON.stringify(magic)} (packs must be L23Z)`);
+    const raw = await inflateZlib(u8.subarray(8));
+    return decodeRaw(raw, n, magic, paeCutoff, transpose);
+  }
+
+  function decodeRaw(raw, n, magic = 'L23Z', paeCutoff = 12, transpose = false) {
+    const bidir = magic === 'L23Z' || magic === 'L23S';
+    const expected = (bidir ? 9 : 8) * n;
+    if (raw.length !== expected) throw new Error(`L2D: payload is ${raw.length} bytes, expected ${expected} for n=${n}`);
+    const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+    const res_i = new Int32Array(n), res_j = new Int32Array(n);
+    let ci = 0, cj = 0;
+    const djOff = 2 * n;
+    for (let k = 0; k < n; k++) {
+      const di = dv.getUint16(2 * k, true), dj = dv.getInt16(djOff + 2 * k, true);
+      ci += di;
+      cj = (k === 0 || di !== 0) ? dj : cj + dj;
+      res_i[k] = ci; res_j[k] = cj;
+    }
+    let off = 4 * n;
+    const rm = raw.subarray(off, off + n); off += n;
+    const cqij = raw.subarray(off, off + n); off += n;
+    let cqji = cqij;
+    if (bidir) { cqji = raw.subarray(off, off + n); off += n; }
+    const pi = raw.subarray(off, off + n); off += n;
+    const pj = raw.subarray(off, off + n);
+
+    const rank_mask = new Int32Array(n), n_ranks = new Int32Array(n);
+    const clis_ij = new Float32Array(n), clis_ji = new Float32Array(n), clis = new Float32Array(n);
+    const pae_ij = new Float32Array(n), pae_ji = new Float32Array(n), pae = new Float32Array(n);
+    const plddt_i = new Float32Array(n), plddt_j = new Float32Array(n);
+    const pc = f32(paeCutoff), half = f32(0.5), one = f32(1), d255 = f32(255);
+    for (let k = 0; k < n; k++) {
+      const m = rm[k];
+      rank_mask[k] = m;
+      n_ranks[k] = (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1) + ((m >> 3) & 1) + ((m >> 4) & 1);
+      const a = f32(cqij[k] / d255), b = f32(cqji[k] / d255);
+      clis_ij[k] = a; clis_ji[k] = b;
+      clis[k] = f32(half * f32(a + b));
+      const pa = f32(pc * f32(one - a)), pb = f32(pc * f32(one - b));
+      pae_ij[k] = pa; pae_ji[k] = pb;
+      pae[k] = f32(half * f32(pa + pb));
+      plddt_i[k] = pi[k]; plddt_j[k] = pj[k];
+    }
+    const d = { n, paeCutoff, transposed: false, res_i, res_j, rank_mask, n_ranks, clis, clis_ij, clis_ji, pae, pae_ij, pae_ji, plddt_i, plddt_j };
+    return transpose ? transposeDecoded(d) : d;
+  }
+
+  function transposeDecoded(d) {
+    const n = d.n, order = new Int32Array(n);
+    for (let k = 0; k < n; k++) order[k] = k;
+    const ri = d.res_j, rj = d.res_i;
+    order.sort((x, y) => (ri[x] - ri[y]) || (rj[x] - rj[y]));
+    const pick = (src, Ctor) => { const out = new Ctor(n); for (let k = 0; k < n; k++) out[k] = src[order[k]]; return out; };
+    return {
+      n, paeCutoff: d.paeCutoff, transposed: !d.transposed,
+      res_i: pick(d.res_j, Int32Array), res_j: pick(d.res_i, Int32Array),
+      rank_mask: pick(d.rank_mask, Int32Array), n_ranks: pick(d.n_ranks, Int32Array),
+      clis: pick(d.clis, Float32Array), clis_ij: pick(d.clis_ji, Float32Array), clis_ji: pick(d.clis_ij, Float32Array),
+      pae: pick(d.pae, Float32Array), pae_ij: pick(d.pae_ji, Float32Array), pae_ji: pick(d.pae_ij, Float32Array),
+      plddt_i: pick(d.plddt_j, Float32Array), plddt_j: pick(d.plddt_i, Float32Array),
+    };
+  }
+
+  async function fetchPairByHash(baseUrl, hashA, hashB, opts = {}) {
+    const t0 = (typeof performance !== 'undefined' ? performance : Date).now();
+    const nReq0 = stats.requests.length;
+    const ent = await findEntry(baseUrl, hashA, hashB, opts);
+    if (!ent) return null;
+    const blob = await rangeRead(urlsOf(baseUrl).pack, ent.offset, ent.length, opts);
+    const paeCutoff = opts.paeCutoff != null ? opts.paeCutoff : ent.header.paeCutoff;
+    const dec = await decodeBlob(blob, paeCutoff, ent.transpose);
+    if (dec.n !== ent.nContacts && ent.nContacts !== 65535) throw new Error(`L2D: blob has ${dec.n} contacts, index says ${ent.nContacts}`);
+    const reqs = stats.requests.slice(nReq0);
+    dec.meta = {
+      hashA: hashA.toLowerCase(), hashB: hashB.toLowerCase(), bestIlis: ent.bestIlis, nContacts: ent.nContacts,
+      storedTransposed: ent.storedTransposed, querySwapped: ent.querySwapped, transposeApplied: ent.transpose,
+      blobOffset: ent.offset, blobBytes: ent.length, paeCutoff, cbCutoff: ent.header.cbCutoff,
+      nPairsInPack: ent.header.nPairs, usedFence: ent.usedFence, entryIndex: ent.entryIndex,
+      requests: reqs, bytesFetched: reqs.reduce((s, r) => s + r.bytes, 0),
+      ms: Math.round(((typeof performance !== 'undefined' ? performance : Date).now() - t0) * 10) / 10,
+    };
+    return dec;
+  }
+
+  async function fetchPairByHashWithFallback(primary, fallback, hashA, hashB, opts = {}) {
+    try { return await fetchPairByHash(primary, hashA, hashB, opts); }
+    catch (e) {
+      if (!fallback) throw e;
+      const d = await fetchPairByHash(fallback, hashA, hashB, opts);
+      if (d) d.meta.servedBy = 'fallback';
+      return d;
+    }
+  }
+
+  async function fetchPair(baseUrl, seqA, seqB, opts = {}) {
+    const mt = opts.molType || 'protein';
+    const [ha, hb] = await Promise.all([seqHash(seqA, opts.molTypeA || mt), seqHash(seqB, opts.molTypeB || mt)]);
+    const d = await fetchPairByHash(baseUrl, ha, hb, opts);
+    if (d) { d.meta.lenA = seqA.length; d.meta.lenB = seqB.length; }
+    return d;
+  }
+
+  async function fetchPairWithFallback(primary, fallback, seqA, seqB, opts = {}) {
+    const mt = opts.molType || 'protein';
+    const [ha, hb] = await Promise.all([seqHash(seqA, opts.molTypeA || mt), seqHash(seqB, opts.molTypeB || mt)]);
+    const d = await fetchPairByHashWithFallback(primary, fallback, ha, hb, opts);
+    if (d) { d.meta.lenA = seqA.length; d.meta.lenB = seqB.length; }
+    return d;
+  }
+
+  // ---------------------------------------------------------------- Analysis helpers
+  function filter(d, { minRanks = 1, maxPae = Infinity, indices = null } = {}) {
+    const src = indices || null, out = [];
+    const N = src ? src.length : d.n;
+    for (let t = 0; t < N; t++) {
+      const k = src ? src[t] : t;
+      if (d.n_ranks[k] >= minRanks && d.pae[k] <= maxPae) out.push(k);
+    }
+    return Int32Array.from(out);
+  }
+
+  function detectPatches(d, gapTol = 12, opts = {}) {
+    const idx = opts.indices ? Array.from(opts.indices) : Array.from({ length: d.n }, (_, k) => k);
+    idx.sort((x, y) => (d.res_i[x] - d.res_i[y]) || (d.res_j[x] - d.res_j[y]) || (x - y));
+    const m = idx.length, parent = new Int32Array(m);
+    for (let t = 0; t < m; t++) parent[t] = t;
+    const find = (x) => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+    for (let a = 0; a < m; a++) {
+      const ia = d.res_i[idx[a]], ja = d.res_j[idx[a]];
+      for (let b = a + 1; b < m; b++) {
+        if (d.res_i[idx[b]] - ia > gapTol) break;
+        if (Math.abs(d.res_j[idx[b]] - ja) <= gapTol) {
+          const ra = find(a), rb = find(b);
+          if (ra !== rb) parent[Math.max(ra, rb)] = Math.min(ra, rb);
+        }
+      }
+    }
+    const groups = new Map();
+    for (let t = 0; t < m; t++) { const r = find(t); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(idx[t]); }
+    const minSize = opts.minSize || 1, patches = [], noise = [];
+    for (const members of groups.values()) {
+      if (members.length < minSize) { noise.push(...members); continue; }
+      members.sort((x, y) => x - y);
+      let minA = Infinity, maxA = -Infinity, minB = Infinity, maxB = -Infinity;
+      let sc = 0, sp = 0, spij = 0, spji = 0, sa = 0, sb = 0, mr = 0, n5 = 0;
+      const rankHist = [0, 0, 0, 0, 0, 0];
+      const resA = new Set(), resB = new Set();
+      for (const k of members) {
+        const i = d.res_i[k], j = d.res_j[k];
+        if (i < minA) minA = i; if (i > maxA) maxA = i; if (j < minB) minB = j; if (j > maxB) maxB = j;
+        sc += d.clis[k]; sp += d.pae[k]; spij += d.pae_ij[k]; spji += d.pae_ji[k]; sa += d.plddt_i[k]; sb += d.plddt_j[k];
+        const r = d.n_ranks[k]; rankHist[r]++; if (r > mr) mr = r; if (r === 5) n5++;
+        resA.add(i); resB.add(j);
+      }
+      const c = members.length;
+      patches.push({
+        id: '', indices: Int32Array.from(members), nContacts: c,
+        spanA: [minA, maxA], spanB: [minB, maxB], nResA: resA.size, nResB: resB.size,
+        meanClis: sc / c, meanPae: sp / c, meanPaeAB: spij / c, meanPaeBA: spji / c,
+        maxRanks: mr, consensusFrac: n5 / c, rankHist,
+        meanPlddtA: sa / c, meanPlddtB: sb / c,
+      });
+    }
+    patches.sort((p, q) => (q.nContacts - p.nContacts) || (p.meanPae - q.meanPae) || (p.spanA[0] - q.spanA[0]) || (p.spanB[0] - q.spanB[0]));
+    patches.forEach((p, t) => { p.id = `P${t + 1}`; });
+    if (opts.withNoise) patches.noise = Int32Array.from(noise.sort((x, y) => x - y));
+    return patches;
+  }
+
+  function domainAt(domains, res) {
+    if (!domains) return null;
+    for (const dm of domains) if (res >= dm.start && res <= dm.end) return dm;
+    return null;
+  }
+
+  function rankIndices(mask) {
+    const out = [];
+    for (let b = 0; b < 5; b++) if (mask & (1 << b)) out.push(b + 1);
+    return out;
+  }
+
+  const AA3 = { A: 'Ala', R: 'Arg', N: 'Asn', D: 'Asp', C: 'Cys', Q: 'Gln', E: 'Glu', G: 'Gly', H: 'His', I: 'Ile', L: 'Leu', K: 'Lys', M: 'Met', F: 'Phe', P: 'Pro', S: 'Ser', T: 'Thr', W: 'Trp', Y: 'Tyr', V: 'Val', U: 'Sec', O: 'Pyl', X: 'Xaa' };
+  const csvCell = (v) => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const r3 = (x) => (Math.round(x * 1000) / 1000).toFixed(3);
+  const r2 = (x) => (Math.round(x * 100) / 100).toFixed(2);
+
+  function exportCsv(d, meta = {}, opts = {}) {
+    const idx = opts.indices ? Array.from(opts.indices) : Array.from({ length: d.n }, (_, k) => k);
+    const patchOf = new Map();
+    if (opts.patches) for (const p of opts.patches) for (const k of p.indices) patchOf.set(k, p.id);
+    const gA = meta.geneA || 'A', gB = meta.geneB || 'B';
+    const head = ['protein_a', 'res_a', 'aa_a', 'domain_a', 'protein_b', 'res_b', 'aa_b', 'domain_b',
+      'models', 'rank_mask', 'clis', 'clis_a_to_b', 'clis_b_to_a', 'pae', 'pae_a_to_b', 'pae_b_to_a', 'plddt_a', 'plddt_b'];
+    if (opts.patches) head.push('patch');
+    const lines = [];
+    if (opts.comment !== false) {
+      lines.push(`# LIVIA L2D3 residue-pair contacts: ${gA}${meta.accA ? ` (${meta.accA})` : ''} x ${gB}${meta.accB ? ` (${meta.accB})` : ''}`);
+      lines.push(`# PAE cutoff ${d.paeCutoff} A; models = count of 5 ranked models with this contact; pae_a_to_b = PAE of B residue in A frame`);
+    }
+    lines.push(head.join(','));
+    for (const k of idx) {
+      const i = d.res_i[k], j = d.res_j[k];
+      const aaA = meta.seqA ? meta.seqA[i - 1] || '' : '', aaB = meta.seqB ? meta.seqB[j - 1] || '' : '';
+      const dA = domainAt(meta.domainsA, i), dB = domainAt(meta.domainsB, j);
+      const row = [gA, i, aaA, dA ? dA.name : '', gB, j, aaB, dB ? dB.name : '',
+        `${d.n_ranks[k]}/5`, d.rank_mask[k], r3(d.clis[k]), r3(d.clis_ij[k]), r3(d.clis_ji[k]),
+        r2(d.pae[k]), r2(d.pae_ij[k]), r2(d.pae_ji[k]), d.plddt_i[k], d.plddt_j[k]];
+      if (opts.patches) row.push(patchOf.get(k) || '');
+      lines.push(row.map(csvCell).join(','));
+    }
+    return lines.join('\n') + '\n';
+  }
+
+  /**
+   * ChimeraX pseudobond file (.pb). Comments MUST start with ';' (ChimeraX readpbonds.py treats '#' as an atom spec).
+   * Avoid '=' in free-text ';' comments so _global_options() cleanly skips them.
+   */
+  function exportChimeraXPb(d, meta = {}, opts = {}) {
+    const chainA = opts.chainA || 'A', chainB = opts.chainB || 'B', model = opts.model || '#1', atom = opts.atom || 'CA';
+    const idx = opts.indices ? Array.from(opts.indices) : Array.from({ length: d.n }, (_, k) => k);
+    const colorBy = opts.colorBy || 'pae';
+    const patchColor = new Map();
+    const PAL = ['#00897B', '#E64A19', '#2471A3', '#7E3F8F', '#B87A14', '#2F7D4A', '#5E548E', '#8C564B'];
+    if (opts.patches) opts.patches.forEach((p, t) => { for (const k of p.indices) patchColor.set(k, PAL[t % PAL.length]); });
+    const hex = (r, g, b) => '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+    const paeHex = (p) => { const t = Math.max(0, Math.min(1, p / (d.paeCutoff || 12))); return hex(0 + t * 223, 119 + t * (163 - 119), 107 + t * (117 - 107)); };
+    const consHex = (r) => ['#cbd5e1', '#cbd5e1', '#d69e2e', '#4b9db8', '#1d7a74', '#005f56'][r] || '#cbd5e1';
+    const lines = [
+      `; LIVIA L2D3 contacts ${meta.geneA || 'A'} (chain ${chainA}) x ${meta.geneB || 'B'} (chain ${chainB}); ${idx.length} pseudobonds; color by ${colorBy}`,
+      `; halfbond = false`,
+      `; radius = ${opts.radius != null ? opts.radius : 0.15}`,
+      `; dashes = ${opts.dashes != null ? opts.dashes : 6}`,
+    ];
+    for (const k of idx) {
+      const col = colorBy === 'patch' ? (patchColor.get(k) || '#999999') : colorBy === 'consensus' ? consHex(d.n_ranks[k]) : paeHex(d.pae[k]);
+      lines.push(`${model}/${chainA}:${d.res_i[k]}@${atom} ${model}/${chainB}:${d.res_j[k]}@${atom} ${col}`);
+    }
+    return lines.join('\n') + '\n';
+  }
+
+  function clearCache() { HEADERS.clear(); BUCKETS.clear(); }
+
+  // =========================================================================
+  // Hybrid C + B + A Interactive 2D Contact Workbench (window.L2D.mountPairCard)
+  // =========================================================================
+  const PATCH_PAL = ['#00776B', '#C13E15', '#2471A3', '#7E3F8F', '#A66F00', '#2F7D4A', '#5E548E', '#8C564B'];
+  const CONS_COLS = ['#CBD5E1', '#CBD5E1', '#D69E2E', '#4B9DB8', '#1D7A74', '#005B52'];
+  const PATCH_CAP = 5;
+
+  const escHtml = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  function shortDomain(name) {
+    if (!name) return '';
+    const map = [
+      [/^VHL beta domain$/i, 'VHL beta'],
+      [/^VHL box domain$/i, 'VHL box'],
+      [/^Methyl-CpG binding domain$/i, 'MBD'],
+      [/p55-binding region.*MBD/i, 'MBD p55-bd'],
+      [/C-terminal domain of methyl-CpG/i, 'MBD C-term'],
+      [/^SWIB\/MDM2 domain$/i, 'SWIB'],
+      [/Zn-finger in Ran binding/i, 'ZnF-RanBP'],
+      [/RING finger|zf-RING/i, 'RING'],
+      [/^YEATS family$/i, 'YEATS'],
+      [/ANC1 homology domain/i, 'AHD'],
+      [/^BTB\/POZ domain$/i, 'BTB/POZ'],
+      [/BTB And C-terminal Kelch/i, 'BACK'],
+      [/^Kelch motif$/i, 'Kelch'],
+      [/Zinc finger, C2H2/i, 'C2H2'],
+      [/Ankyrin repeat/i, 'ANK'],
+      [/BRCA1 C Terminus \(BRCT\)/i, 'BRCT'],
+      [/Protein kinase domain/i, 'Kinase'],
+      [/^P53 DNA-binding domain$/i, 'p53 DBD'],
+      [/^P53 tetramerisation/i, 'p53 TET'],
+      [/transactivation/i, 'TAD'],
+      [/Cyclin-dependent kinase inhibitor/i, 'CDKN2A/ARF'],
+      [/^NAC domain$/i, 'NAC'],
+      [/UBA domain$/i, 'UBA'],
+    ];
+    for (const [re, out] of map) if (re.test(name)) return out;
+    const paren = /\(([A-Z0-9-]{2,8})\)/.exec(name);
+    if (paren) return paren[1];
+    return name.length > 11 ? name.slice(0, 10).trim() + '…' : name;
+  }
+
+  function plddtColor(v) {
+    if (v >= 90) return '#0053D6';
+    if (v >= 70) return '#56B8E8';
+    if (v >= 50) return '#F0C419';
+    return '#EB7A3C';
+  }
+
+  function paeColor(pae, cutoff = 12) {
+    const t = Math.max(0, Math.min(1, pae / (cutoff || 12)));
+    const stops = [
+      [0.00, [0, 77, 68]],
+      [0.25, [0, 119, 107]],
+      [0.52, [43, 130, 164]],
+      [0.78, [206, 143, 38]],
+      [1.00, [223, 163, 117]],
+    ];
+    let i = 0;
+    while (i < stops.length - 2 && t > stops[i + 1][0]) i++;
+    const [t0, c0] = stops[i], [t1, c1] = stops[i + 1];
+    const u = (t - t0) / (t1 - t0 || 1);
+    const r = Math.round(c0[0] + (c1[0] - c0[0]) * u);
+    const g = Math.round(c0[1] + (c1[1] - c0[1]) * u);
+    const b = Math.round(c0[2] + (c1[2] - c0[2]) * u);
+    return `rgb(${r},${g},${b})`;
+  }
+
+  function asymColor(paeAB, paeBA) {
+    const diff = paeAB - paeBA;
+    const t = Math.max(-1, Math.min(1, diff / 4.5));
+    const mid = [180, 192, 205];
+    if (Math.abs(diff) < 0.45) return 'rgb(180,192,205)';
+    const target = t < 0 ? [0, 119, 107] : [193, 62, 21];
+    const a = Math.min(1, Math.pow(Math.abs(t), 0.72));
+    const r = Math.round(mid[0] + (target[0] - mid[0]) * a);
+    const g = Math.round(mid[1] + (target[1] - mid[1]) * a);
+    const b = Math.round(mid[2] + (target[2] - mid[2]) * a);
+    return `rgb(${r},${g},${b})`;
+  }
+
+  function contactColor(d, k, lens) {
+    if (lens === 'consensus') return CONS_COLS[d.n_ranks[k]] || CONS_COLS[1];
+    if (lens === 'asymmetry') return asymColor(d.pae_ij[k], d.pae_ji[k]);
+    return paeColor(d.pae[k], d.paeCutoff || 12);
+  }
+
+  function patchLensColor(p, lens, cutoff) {
+    if (lens === 'consensus') return CONS_COLS[p.maxRanks] || CONS_COLS[1];
+    if (lens === 'asymmetry') return asymColor(p.meanPaeAB, p.meanPaeBA);
+    return paeColor(p.meanPae, cutoff || 12);
+  }
+
+  function compressRanges(arr, sep = ',') {
+    if (!arr.length) return '';
+    const sorted = Array.from(new Set(arr)).sort((a, b) => a - b);
+    const out = [];
+    let s = sorted[0], e = sorted[0];
+    for (let i = 1; i < sorted.length; i++) {
+      if (sorted[i] === e + 1) e = sorted[i];
+      else { out.push(s === e ? `${s}` : `${s}-${e}`); s = e = sorted[i]; }
+    }
+    out.push(s === e ? `${s}` : `${s}-${e}`);
+    return out.join(sep);
+  }
+
+  function patchDomainTag(domains, resArr, indices, seqLen) {
+    const counts = new Map();
+    let minR = Infinity, maxR = -Infinity;
+    for (let i = 0; i < indices.length; i++) {
+      const r = resArr[indices[i]];
+      if (r < minR) minR = r;
+      if (r > maxR) maxR = r;
+      const dm = domainAt(domains, r);
+      if (dm) counts.set(dm.name, (counts.get(dm.name) || 0) + 1);
+    }
+    if (counts.size) {
+      const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+      return shortDomain(top);
+    }
+    if (seqLen && maxR >= seqLen - 16) return 'C-term';
+    if (minR <= 22) return 'N-term';
+    return 'linker';
+  }
+
+  function groupDomainBlocks(domains) {
+    if (!domains || !domains.length) return [];
+    const sorted = [...domains].sort((a, b) => a.start - b.start);
+    const groups = [];
+    for (const dm of sorted) {
+      const sname = shortDomain(dm.name);
+      const prev = groups[groups.length - 1];
+      if (prev && prev.short === sname && dm.start - prev.end <= 16) {
+        prev.end = Math.max(prev.end, dm.end);
+        prev.count += 1;
+        prev.items.push(dm);
+      } else {
+        groups.push({ short: sname, name: dm.name, pfam: dm.pfam || dm.acc || '', start: dm.start, end: dm.end, count: 1, items: [dm] });
+      }
+    }
+    return groups;
+  }
+
+  // Broken-axis ('compressed') & contiguous ('auto' / 'full' / zoomed) coordinate mapper
+  function buildAxisMap(len, activeRes, mode, zoomSpan, pixelSpan) {
+    let segments = [];
+    let isBroken = false;
+    if (zoomSpan) {
+      segments = [{ start: zoomSpan[0], end: zoomSpan[1] }];
+    } else if (mode === 'full' || !activeRes.length) {
+      segments = [{ start: 1, end: Math.max(1, len) }];
+    } else if (mode === 'auto') {
+      let lo0 = Infinity, hi0 = -Infinity;
+      for (let i = 0; i < activeRes.length; i++) {
+        if (activeRes[i] < lo0) lo0 = activeRes[i];
+        if (activeRes[i] > hi0) hi0 = activeRes[i];
+      }
+      const raw = hi0 - lo0 + 1;
+      const pad = Math.min(24, Math.max(4, Math.round(raw * 0.08)));
+      let s = Math.max(1, lo0 - pad), e = Math.min(len, hi0 + pad);
+      if (e - s + 1 < 24 && len >= 24) {
+        const mid = Math.round((lo0 + hi0) / 2);
+        s = Math.max(1, mid - 12);
+        e = Math.min(len, s + 23);
+        s = Math.max(1, e - 23);
+      }
+      segments = [{ start: s, end: e }];
+    } else {
+      // 'compressed' broken-axis mode: collapse large empty gaps between distant patches
+      const sorted = Array.from(new Set(activeRes)).sort((a, b) => a - b);
+      let gapMerge = 18;
+      const cluster = (g) => {
+        const ivs = [];
+        let a = sorted[0], b = sorted[0];
+        for (let i = 1; i < sorted.length; i++) {
+          if (sorted[i] - b <= g) b = sorted[i];
+          else { ivs.push([a, b]); a = sorted[i]; b = sorted[i]; }
+        }
+        ivs.push([a, b]);
+        const padded = ivs.map(([u, v]) => [Math.max(1, u - 4), Math.min(len, v + 4)]);
+        const merged = [padded[0]];
+        for (let i = 1; i < padded.length; i++) {
+          const prev = merged[merged.length - 1];
+          if (padded[i][0] <= prev[1] + 8) prev[1] = Math.max(prev[1], padded[i][1]);
+          else merged.push(padded[i]);
+        }
+        return merged;
+      };
+      let merged = cluster(gapMerge);
+      while (merged.length > 6 && gapMerge < 75) {
+        gapMerge = Math.round(gapMerge * 1.45);
+        merged = cluster(gapMerge);
+      }
+      segments = merged.map(([start, end]) => ({ start, end }));
+      isBroken = segments.length > 1;
+    }
+
+    const gutter = isBroken ? 10 : 0;
+    const totalGutter = Math.max(0, segments.length - 1) * gutter;
+    const usable = Math.max(40, pixelSpan - totalGutter);
+    const spans = segments.map((s) => Math.max(1, s.end - s.start + 1));
+    const totalRes = spans.reduce((acc, v) => acc + v, 0);
+    const minPx = isBroken ? Math.min(34, (usable / segments.length) * 0.48) : usable;
+    const rawPx = spans.map((sp) => (sp / totalRes) * usable);
+
+    if (isBroken) {
+      let deficit = 0, surplus = 0;
+      for (let i = 0; i < rawPx.length; i++) {
+        if (rawPx[i] < minPx) { deficit += (minPx - rawPx[i]); rawPx[i] = minPx; }
+        else surplus += (rawPx[i] - minPx);
+      }
+      if (deficit > 0 && surplus > 0) {
+        for (let i = 0; i < rawPx.length; i++) {
+          if (rawPx[i] > minPx) rawPx[i] -= deficit * ((rawPx[i] - minPx) / surplus);
+        }
+      }
+    }
+
+    let cursor = 0;
+    const gutters = [];
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i], w = rawPx[i];
+      seg.span = Math.max(1, seg.end - seg.start + 1);
+      seg.pxLen = w;
+      seg.pxPerRes = w / seg.span;
+      seg.px0 = cursor;
+      seg.px1 = cursor + w;
+      if (i < segments.length - 1) {
+        gutters.push({ px0: cursor + w, px1: cursor + w + gutter, from: seg.end, to: segments[i + 1].start });
+      }
+      cursor += w + gutter;
+    }
+
+    const resToPx = (r) => {
+      for (const seg of segments) {
+        if (r >= seg.start && r <= seg.end) return seg.px0 + ((r - seg.start + 0.5) / seg.span) * seg.pxLen;
+      }
+      return null;
+    };
+    const resEdgeToPx = (r, isEnd = false) => {
+      for (const seg of segments) {
+        if (r >= seg.start && r <= seg.end) return seg.px0 + ((r - seg.start + (isEnd ? 1 : 0)) / seg.span) * seg.pxLen;
+      }
+      if (r < segments[0].start) return segments[0].px0;
+      return segments[segments.length - 1].px1;
+    };
+    const pxToRes = (px) => {
+      for (const seg of segments) {
+        if (px >= seg.px0 && px <= seg.px1) {
+          return Math.max(seg.start, Math.min(seg.end, Math.floor(seg.start + ((px - seg.px0) / seg.pxLen) * seg.span)));
+        }
+      }
+      return null;
+    };
+    const avgPxPerRes = usable / Math.max(1, totalRes);
+
+    return { len, mode, isBroken, segments, gutters, pixelSpan, resToPx, resEdgeToPx, pxToRes, avgPxPerRes };
+  }
+
+  function ticksForSegment(seg, minStepPx) {
+    const maxT = Math.max(1, Math.floor(seg.pxLen / minStepPx));
+    if (maxT <= 1) return [Math.round((seg.start + seg.end) / 2)];
+    const rawStep = seg.span / maxT;
+    const nice = [1, 2, 5, 10, 20, 25, 50, 100, 150, 200, 250];
+    const step = nice.find((s) => s >= rawStep) || 250;
+    const first = Math.ceil(seg.start / step) * step;
+    const out = [];
+    for (let r = first; r <= seg.end; r += step) out.push(r);
+    if (!out.length) out.push(seg.start, seg.end);
+    return out;
+  }
+
+  function roundRect(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  /**
+   * Mount the production Hybrid C + B + A 2D Contact Workbench into an Atlas card element.
+   */
+  function mountPairCard(cardEl, opts = {}) {
+    const d = opts.data;
+    const meta = {
+      geneA: (opts.meta && opts.meta.geneA) || 'Protein A',
+      geneB: (opts.meta && opts.meta.geneB) || 'Protein B',
+      accA: (opts.meta && opts.meta.accA) || '',
+      accB: (opts.meta && opts.meta.accB) || '',
+      lenA: (opts.meta && opts.meta.lenA) || Math.max(1, ...Array.from(d.res_i)),
+      lenB: (opts.meta && opts.meta.lenB) || Math.max(1, ...Array.from(d.res_j)),
+      seqA: (opts.meta && opts.meta.seqA) || '',
+      seqB: (opts.meta && opts.meta.seqB) || '',
+      domainsA: (opts.meta && opts.meta.domainsA) || [],
+      domainsB: (opts.meta && opts.meta.domainsB) || [],
+      bestIlis: (opts.meta && opts.meta.bestIlis) != null ? opts.meta.bestIlis : (d.meta ? d.meta.bestIlis : null),
+      packBestIlis: d.meta && Number.isFinite(d.meta.bestIlis) ? d.meta.bestIlis : null,
+      sourceLabel: (opts.meta && opts.meta.sourceLabel) || '',
+    };
+
+    const tipFn = typeof opts.showTip === 'function' ? opts.showTip : null;
+    const hideTipFn = typeof opts.hideTip === 'function' ? opts.hideTip : null;
+    let localTip = null;
+    const showTip = (html, x, y) => {
+      if (tipFn) { tipFn(html, x, y); return; }
+      if (!localTip) {
+        localTip = document.createElement('div');
+        localTip.className = 'gtip';
+        localTip.hidden = true;
+        document.body.appendChild(localTip);
+      }
+      localTip.innerHTML = html;
+      localTip.hidden = false;
+      const r = localTip.getBoundingClientRect(), pad = 10;
+      let lx = x + 14, ly = y + 14;
+      if (lx + r.width + pad > window.innerWidth) lx = Math.max(pad, x - r.width - 14);
+      if (ly + r.height + pad > window.innerHeight) ly = Math.max(pad, y - r.height - 14);
+      localTip.style.transform = `translate3d(${Math.round(lx)}px, ${Math.round(ly)}px, 0)`;
+    };
+    const hideTip = () => {
+      if (hideTipFn) hideTipFn();
+      if (localTip) localTip.hidden = true;
+    };
+
+    const helpText = 'Residue-to-residue contacts (Cβ ≤ 8 Å, PAE ≤ 12 Å) aggregated across 5 AlphaFold-Multimer models via HTTP 206 byte-range reads. Patches (P1, P2…) cluster contacts in 2D residue space (gap ≤ 12 aa). Asymmetry compares directional PAE A→B (B in A frame) vs B→A (A in B frame). Drag to zoom, or Shift+drag (or Brush 3D) to select a 2D region onto the 3D monomers.';
+    const qiHtml = typeof opts.tipQ === 'function'
+      ? opts.tipQ(helpText)
+      : `<button type="button" class="qi" aria-label="${escHtml(helpText)}" data-tip="${escHtml(helpText)}">?</button>`;
+
+    const q = (sel) => cardEl.querySelector(sel);
+    const qAll = (sel) => cardEl.querySelectorAll(sel);
+
+    cardEl.innerHTML = `
+      <div class="card-head l2d-head">
+        <div class="l2d-head-l">
+          <h2>2D contacts${qiHtml} <span class="l2d-pair-pill"><span class="l2d-pa">${escHtml(meta.geneA)}</span> <span class="muted">×</span> <span class="l2d-pb">${escHtml(meta.geneB)}</span></span>${meta.sourceLabel ? ` <span class="l2d-src-tag" title="Source 2D contact pack">${escHtml(meta.sourceLabel)}</span>` : ''}</h2>
+          <div class="l2d-sub" data-l2d="sub"></div>
+        </div>
+        <div class="l2d-head-r" data-l2d="sel-badge" hidden></div>
+      </div>
+
+      <div class="l2d-bar" role="toolbar" aria-label="2D contact filters and color lens">
+        <div class="l2d-grp">
+          <span class="l2d-lbl">Consensus</span>
+          <div class="seg l2d-seg" data-l2d="cons" role="group" aria-label="Minimum model consensus">
+            <button type="button" data-r="1" class="on">All</button>
+            <button type="button" data-r="2">≥2/5</button>
+            <button type="button" data-r="3">≥3/5</button>
+            <button type="button" data-r="4">≥4/5</button>
+            <button type="button" data-r="5">5/5</button>
+          </div>
+        </div>
+
+        <span class="l2d-sep" aria-hidden="true"></span>
+
+        <div class="l2d-grp">
+          <label class="l2d-pae-ctl">
+            <span class="l2d-lbl">PAE ≤</span>
+            <input type="range" data-l2d="pae" min="2" max="12" step="0.5" value="${d.paeCutoff || 12}" aria-label="Maximum mean PAE in Angstroms">
+            <span class="l2d-pae-val num" data-l2d="pae-val">${(d.paeCutoff || 12).toFixed(1)} Å</span>
+          </label>
+        </div>
+
+        <span class="l2d-sep" aria-hidden="true"></span>
+
+        <div class="l2d-grp l2d-lens-row">
+          <span class="l2d-lbl">Lens</span>
+          <div class="seg l2d-seg" data-l2d="lens" role="group" aria-label="Color lens">
+            <button type="button" data-lens="pae" class="on">PAE</button>
+            <button type="button" data-lens="consensus">Consensus</button>
+            <button type="button" data-lens="asymmetry">Asymmetry</button>
+          </div>
+          <details class="dmenu l2d-exp" data-l2d="exp-menu">
+            <summary class="btn l2d-exp-btn">↓ Export ▾</summary>
+            <div class="dm-pop dm-compact" role="menu">
+              <button type="button" class="dm-item" data-exp="csv" role="menuitem"><span>CSV contacts</span><small data-l2d="exp-n">.csv</small></button>
+              <button type="button" class="dm-item" data-exp="pb" role="menuitem"><span>ChimeraX pseudobonds</span><small>.pb</small></button>
+              <button type="button" class="dm-item" data-exp="pb-patch" role="menuitem"><span>ChimeraX .pb (by patch)</span><small>.pb</small></button>
+              <div class="dm-sep"></div>
+              <button type="button" class="dm-item" data-exp="svg" role="menuitem"><span>Vector figure</span><small>.svg</small></button>
+              <button type="button" class="dm-item" data-exp="png" role="menuitem"><span>Composite figure 2×</span><small>.png</small></button>
+              <div class="dm-sep"></div>
+              <button type="button" class="dm-item" data-exp="cx-sel" role="menuitem"><span>Copy ChimeraX select</span><small>cmd</small></button>
+              <button type="button" class="dm-item" data-exp="md" role="menuitem"><span>Copy Markdown summary</span><small>.md</small></button>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <div class="l2d-strip-wrap">
+        <div class="l2d-strip" data-l2d="strip" role="listbox" aria-label="Auto-detected contact patches"></div>
+      </div>
+
+      <div class="l2d-wb">
+        <div class="l2d-panel l2d-matrix-panel">
+          <div class="l2d-phead">
+            <span class="l2d-ptitle">
+              <span>2D Contact Matrix</span>
+              <span class="num l2d-scope" data-l2d="mx-scope"></span>
+            </span>
+            <div class="l2d-pacts">
+              <button type="button" class="btn sm l2d-subbtn" data-l2d="reset-zoom" hidden>Reset zoom</button>
+              <button type="button" class="btn sm l2d-subbtn" data-l2d="brush-btn" aria-pressed="false" title="Drag on the matrix to select a 2D region for 3D highlighting (or hold Shift + drag)">⌖ Brush 3D</button>
+              <div class="l2d-miniseg" data-l2d="mode" role="group" aria-label="Matrix axis mode">
+                <button type="button" data-mode="auto" class="on">Auto-crop</button>
+                <button type="button" data-mode="compressed" title="Collapse empty residue gaps between distant patches">Compressed</button>
+                <button type="button" data-mode="full">Full</button>
+              </div>
+            </div>
+          </div>
+          <div class="l2d-mx-stage" data-l2d="mx-stage">
+            <canvas data-l2d="mx-canvas" aria-label="Interactive 2D residue contact matrix"></canvas>
+            <div class="l2d-empty" data-l2d="mx-empty" hidden>
+              <b>No contacts match current filters</b>
+              <span>Relax the consensus floor or PAE cutoff to inspect lower-confidence contacts.</span>
+              <button type="button" class="btn primary sm" data-l2d="reset-filters">Reset filters (All, ≤12 Å)</button>
+            </div>
+          </div>
+          <div class="l2d-mx-foot">
+            <div class="l2d-legend" data-l2d="legend"></div>
+            <span class="l2d-hint" data-l2d="hint">Drag zoom · Shift+drag brush 3D</span>
+          </div>
+        </div>
+
+        <div class="l2d-panel l2d-bridge-panel">
+          <div class="l2d-phead">
+            <span class="l2d-ptitle">Linear Contact Bridge</span>
+            <span class="l2d-bsub" data-l2d="bridge-sub">Colored by active lens · click ribbon</span>
+          </div>
+          <div class="l2d-bridge-stage" data-l2d="bridge-stage">
+            <svg data-l2d="bridge-svg" role="img" aria-label="Linear contact bridge linking Protein A and Protein B domains"></svg>
+          </div>
+        </div>
+
+        <div class="l2d-panel l2d-anchors-panel">
+          <div class="l2d-phead">
+            <span class="l2d-ptitle">
+              <span>Top Anchors</span>
+              <span class="num l2d-scope" data-l2d="anc-cnt"></span>
+            </span>
+            <div class="l2d-pacts">
+              <div class="l2d-miniseg" data-l2d="asort" role="group" aria-label="Sort anchor contacts">
+                <button type="button" data-asort="score" class="on">Core</button>
+                <button type="button" data-asort="asym">ΔPAE</button>
+              </div>
+              <button type="button" class="btn sm l2d-subbtn" data-l2d="copy-cx" title="Copy ChimeraX residue selection command">Copy CX</button>
+              <button type="button" class="btn sm l2d-subbtn" data-l2d="sync-3d" title="Highlight active contacts on the 3D monomers">Sync 3D</button>
+            </div>
+          </div>
+          <div class="l2d-anchors" data-l2d="anchors"></div>
+          <div class="l2d-anc-foot">
+            <button type="button" class="more" data-l2d="toggle-tbl" aria-expanded="false">▸ View all 0 pairs table</button>
+            <span class="num l2d-anc-note" data-l2d="anc-note"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="l2d-tbl-drawer" data-l2d="tbl-drawer" hidden>
+        <div class="l2d-tbl-bar">
+          <span data-l2d="tbl-sum"></span>
+          <input type="search" data-l2d="tbl-q" placeholder="Filter res, AA, domain, P1…" aria-label="Filter 2D contact pairs table">
+        </div>
+        <div class="tbl-wrap l2d-tbl-wrap">
+          <table class="pt l2d-pt" data-l2d="tbl">
+            <thead>
+              <tr>
+                <th data-col="patch">Patch</th>
+                <th data-col="resA">${escHtml(meta.geneA)}</th>
+                <th data-col="domA">Domain A</th>
+                <th data-col="resB">${escHtml(meta.geneB)}</th>
+                <th data-col="domB">Domain B</th>
+                <th data-col="ranks" class="n sorted">Models</th>
+                <th data-col="pae" class="n">PAE (Å)</th>
+                <th data-col="paeAB" class="n">A→B</th>
+                <th data-col="paeBA" class="n">B→A</th>
+                <th data-col="asym" class="n">|ΔPAE|</th>
+                <th data-col="clis" class="n">cLIS</th>
+                <th data-col="plddt" class="n">pLDDT A/B</th>
+              </tr>
+            </thead>
+            <tbody data-l2d="tbl-body"></tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    const st = {
+      minRanks: 1,
+      maxPae: d.paeCutoff || 12,
+      lens: 'pae',          // 'pae' | 'consensus' | 'asymmetry'
+      mode: 'auto',         // 'auto' | 'compressed' | 'full'
+      brushMode: false,
+      anchorSort: 'score',  // 'score' | 'asym'
+      showAllPatches: false,
+      showFullTable: false,
+      tblSearch: '',
+      tblSortCol: 'ranks',
+      tblSortAsc: false,
+      filtered: new Int32Array(0),
+      patches: [],
+      patchByContact: new Map(),
+      patchColorById: new Map(),
+      selectedPatchId: null,
+      brushedIndices: null,
+      pinnedContact: null,
+      hoveredContact: null,
+      hoveredAxis: null,    // { rA, rB }
+      hoveredPatchId: null,
+      zoomBox: null,        // { x0, x1, y0, y1 }
+      drag: null,           // { x0, y0, x1, y1, kind: 'zoom' | 'brush', moved: false, count: 0 }
+      layout: null,
+      destroyed: false,
+    };
+
+    function activeIndices() {
+      if (st.brushedIndices) return st.brushedIndices;
+      if (st.selectedPatchId) {
+        const p = st.patches.find((x) => x.id === st.selectedPatchId);
+        if (p) return p.indices;
+      }
+      return st.filtered;
+    }
+
+    function activeResidues() {
+      if (st.pinnedContact != null) {
+        return { resA: [d.res_i[st.pinnedContact]], resB: [d.res_j[st.pinnedContact]] };
+      }
+      const act = activeIndices();
+      const sA = new Set(), sB = new Set();
+      for (let i = 0; i < act.length; i++) { sA.add(d.res_i[act[i]]); sB.add(d.res_j[act[i]]); }
+      return { resA: [...sA].sort((a, b) => a - b), resB: [...sB].sort((a, b) => a - b) };
+    }
+
+    function chimeraxSelectCmd() {
+      const { resA, resB } = activeResidues();
+      const sA = compressRanges(resA, ','), sB = compressRanges(resB, ',');
+      const parts = [];
+      if (sA) parts.push(`/A:${sA}`);
+      if (sB) parts.push(`/B:${sB}`);
+      return parts.length ? `select ${parts.join(' ')}` : '';
+    }
+
+    function activeSelectionLabel() {
+      if (st.pinnedContact != null) {
+        const k = st.pinnedContact, rA = d.res_i[k], rB = d.res_j[k];
+        return `${meta.geneA} ${meta.seqA[rA - 1] || ''}${rA} ↔ ${meta.geneB} ${meta.seqB[rB - 1] || ''}${rB}`;
+      }
+      if (st.brushedIndices) return `Brushed region (${st.brushedIndices.length} pairs)`;
+      if (st.selectedPatchId) {
+        const p = st.patches.find((x) => x.id === st.selectedPatchId);
+        return `Patch ${st.selectedPatchId}${p ? ` (${p.nContacts} pairs)` : ''}`;
+      }
+      return `Filtered (${st.filtered.length} pairs)`;
+    }
+
+    function hasExplicitSelection() {
+      return st.pinnedContact != null || st.brushedIndices != null || st.selectedPatchId != null;
+    }
+
+    function emitSelectionTo3D(forceEmit = false) {
+      if (typeof opts.onSelect3D !== 'function') return;
+      if (!forceEmit && !hasExplicitSelection()) return;
+      const { resA, resB } = activeResidues();
+      opts.onSelect3D({
+        residuesA: resA,
+        residuesB: resB,
+        spansA: compressRanges(resA, ', '),
+        spansB: compressRanges(resB, ', '),
+        label: activeSelectionLabel(),
+        patchId: st.selectedPatchId,
+        pinnedContact: st.pinnedContact,
+        brushed: !!st.brushedIndices,
+      });
+    }
+
+    function clearSelectionState(notify = true) {
+      st.selectedPatchId = null;
+      st.brushedIndices = null;
+      st.pinnedContact = null;
+      st.zoomBox = null;
+      renderAll();
+      if (notify && typeof opts.onClear3D === 'function') opts.onClear3D();
+    }
+
+    function recompute() {
+      st.filtered = filter(d, { minRanks: st.minRanks, maxPae: st.maxPae });
+      st.patches = detectPatches(d, 12, { indices: st.filtered });
+      st.patchByContact.clear();
+      st.patchColorById.clear();
+      st.patches.forEach((p, i) => {
+        st.patchColorById.set(p.id, PATCH_PAL[i % PATCH_PAL.length]);
+        for (let t = 0; t < p.indices.length; t++) st.patchByContact.set(p.indices[t], p);
+      });
+      if (st.selectedPatchId && !st.patches.some((p) => p.id === st.selectedPatchId)) {
+        st.selectedPatchId = null;
+        st.zoomBox = null;
+      }
+      st.brushedIndices = null;
+      if (st.pinnedContact != null) {
+        const act = activeIndices();
+        let ok = false;
+        for (let i = 0; i < act.length; i++) if (act[i] === st.pinnedContact) { ok = true; break; }
+        if (!ok) st.pinnedContact = null;
+      }
+      renderAll();
+      if (typeof opts.onStateChange === 'function') opts.onStateChange(getSummary());
+    }
+
+    function renderAll() {
+      renderSummary();
+      renderPatchStrip();
+      renderLegend();
+      renderMatrix();
+      renderBridge();
+      renderAnchors();
+      if (st.showFullTable) renderFullTable();
+    }
+
+    function renderSummary() {
+      const nFilt = st.filtered.length;
+      const nCore5 = st.patches.filter((p) => p.maxRanks === 5).length;
+      let asym2 = 0;
+      for (let i = 0; i < nFilt; i++) {
+        const k = st.filtered[i];
+        if (Math.abs(d.pae_ij[k] - d.pae_ji[k]) >= 2) asym2++;
+      }
+      const reqInfo = d.meta && d.meta.bytesFetched
+        ? ` · ${d.meta.requests ? d.meta.requests.length : 1} Range read${(d.meta.requests && d.meta.requests.length === 1) ? '' : 's'} (${(d.meta.bytesFetched / 1024).toFixed(d.meta.bytesFetched >= 1024 ? 1 : 2)} KB)`
+        : '';
+
+      const sub = q('[data-l2d="sub"]');
+      if (nFilt === 0) {
+        sub.innerHTML = `<b>0 / ${d.n}</b> contacts pass current filters (≥${st.minRanks}/5 models, PAE ≤ ${st.maxPae.toFixed(1)} Å)`;
+      } else {
+        const coreTxt = nCore5 > 0
+          ? `<b>${nCore5}</b> at 5/5 core`
+          : `max <b>${Math.max(...st.patches.map((p) => p.maxRanks))}/5</b> models`;
+        const asymTxt = asym2 > 0 ? ` · <b>${asym2}</b> asymmetric (|ΔPAE| ≥ 2 Å)` : '';
+        sub.innerHTML = `<b>${nFilt}</b>${nFilt < d.n ? ` / ${d.n}` : ''} residue pairs · <b>${st.patches.length}</b> ${st.patches.length === 1 ? 'patch' : 'patches'} (${coreTxt})${asymTxt}<span class="muted">${escHtml(reqInfo)}</span>`;
+      }
+
+      const selBadge = q('[data-l2d="sel-badge"]');
+      if (hasExplicitSelection()) {
+        selBadge.hidden = false;
+        selBadge.innerHTML = `<span class="l2d-sel-pill"><b>3D sync:</b> ${escHtml(activeSelectionLabel())} <button type="button" class="l2d-sel-x" data-l2d="clear-sel" title="Clear 2D/3D selection">×</button></span>`;
+        const xBtn = selBadge.querySelector('[data-l2d="clear-sel"]');
+        if (xBtn) xBtn.onclick = () => clearSelectionState(true);
+      } else {
+        selBadge.hidden = true;
+      }
+
+      q('[data-l2d="exp-n"]').textContent = `${activeIndices().length} rows`;
+
+      // Update live-counted 5-tier Consensus pills (All, >=2/5, >=3/5, >=4/5, 5/5)
+      const counts = {
+        1: filter(d, { minRanks: 1, maxPae: st.maxPae }).length,
+        2: filter(d, { minRanks: 2, maxPae: st.maxPae }).length,
+        3: filter(d, { minRanks: 3, maxPae: st.maxPae }).length,
+        4: filter(d, { minRanks: 4, maxPae: st.maxPae }).length,
+        5: filter(d, { minRanks: 5, maxPae: st.maxPae }).length,
+      };
+      qAll('[data-l2d="cons"] button').forEach((b) => {
+        const r = +b.dataset.r;
+        const lbl = r === 1 ? 'All' : r === 5 ? '5/5' : `≥${r}/5`;
+        b.innerHTML = `${lbl} <span class="l2d-cnt">${counts[r]}</span>`;
+        b.classList.toggle('on', st.minRanks === r);
+      });
+    }
+
+    function renderPatchStrip() {
+      const strip = q('[data-l2d="strip"]');
+      const patches = st.patches;
+      strip.classList.toggle('expanded', st.showAllPatches);
+
+      if (!patches.length) {
+        strip.innerHTML = `<div class="l2d-pchip all-chip" style="cursor:default;opacity:0.75"><div class="l2d-ptop"><span class="l2d-pid">0 patches</span></div><div class="l2d-pspan">Adjust Consensus or PAE cutoff</div></div>`;
+        return;
+      }
+
+      const cap = patches.length > PATCH_CAP ? 4 : PATCH_CAP;
+      const visCount = st.showAllPatches ? patches.length : Math.min(patches.length, cap);
+      const vis = patches.slice(0, visCount);
+      if (!st.showAllPatches && st.selectedPatchId) {
+        const idx = patches.findIndex((p) => p.id === st.selectedPatchId);
+        if (idx >= visCount) vis.push(patches[idx]);
+      }
+
+      const allOn = !st.selectedPatchId && !st.brushedIndices;
+      const parts = [`
+        <button type="button" class="l2d-pchip all-chip${allOn ? ' on' : ''}" data-pid="" role="option" aria-selected="${allOn}">
+          <div class="l2d-ptop"><span class="l2d-pid">All patches</span></div>
+          <div class="l2d-pspan"><span class="num">${st.filtered.length}p · ${patches.length}P</span></div>
+        </button>
+      `];
+
+      for (const p of vis) {
+        const on = st.selectedPatchId === p.id;
+        const col = patchLensColor(p, st.lens, d.paeCutoff);
+        const domA = patchDomainTag(meta.domainsA, d.res_i, p.indices, meta.lenA);
+        const domB = patchDomainTag(meta.domainsB, d.res_j, p.indices, meta.lenB);
+        const cCls = p.maxRanks === 5 ? 'c5' : p.maxRanks === 4 ? 'c4' : p.maxRanks === 3 ? 'c3' : 'c12';
+        const cTxt = p.maxRanks === 5 ? '5/5' : `≤${p.maxRanks}/5`;
+        parts.push(`
+          <button type="button" class="l2d-pchip${on ? ' on' : ''}" data-pid="${escHtml(p.id)}" role="option" aria-selected="${on}"
+                  title="${escHtml(`${p.id}: ${meta.geneA} ${p.spanA[0]}–${p.spanA[1]} (${domA}) ↔ ${meta.geneB} ${p.spanB[0]}–${p.spanB[1]} (${domB}) · ${p.nContacts} pairs · mean PAE ${p.meanPae.toFixed(1)} Å`)}">
+            <div class="l2d-ptop">
+              <span class="l2d-pdot" style="background:${col}"></span>
+              <span class="l2d-pid">${escHtml(p.id)}</span>
+              <span class="l2d-pcons ${cCls}">${cTxt}</span>
+              <span class="l2d-pmeta">${p.meanPae.toFixed(1)}Å · ${p.nContacts}p</span>
+            </div>
+            <div class="l2d-pspan">
+              <span class="l2d-sa">${p.spanA[0]}–${p.spanA[1]}</span><span class="l2d-sd">${escHtml(domA)}</span>
+              <span class="muted">↔</span>
+              <span class="l2d-sb">${p.spanB[0]}–${p.spanB[1]}</span><span class="l2d-sd">${escHtml(domB)}</span>
+            </div>
+          </button>
+        `);
+      }
+
+      if (patches.length > PATCH_CAP) {
+        parts.push(`
+          <button type="button" class="l2d-pmore" data-l2d="pmore" aria-expanded="${st.showAllPatches}">
+            ${st.showAllPatches ? 'Top 4 ▴' : `+${patches.length - cap} more ▾`}
+          </button>
+        `);
+      }
+
+      strip.innerHTML = parts.join('');
+      strip.querySelectorAll('.l2d-pchip[data-pid]').forEach((btn) => {
+        btn.onclick = () => selectPatch(btn.dataset.pid || null);
+        btn.onmouseenter = () => { st.hoveredPatchId = btn.dataset.pid || null; renderMatrix(); renderBridge(); };
+        btn.onmouseleave = () => { if (st.hoveredPatchId) { st.hoveredPatchId = null; renderMatrix(); renderBridge(); } };
+      });
+      const mb = strip.querySelector('[data-l2d="pmore"]');
+      if (mb) mb.onclick = () => { st.showAllPatches = !st.showAllPatches; renderPatchStrip(); };
+    }
+
+    function computePaddedBox(x0, x1, y0, y1, frac = 0.22, minSpan = 18) {
+      const sx = Math.max(minSpan, x1 - x0 + 1), sy = Math.max(minSpan, y1 - y0 + 1);
+      const px = Math.max(3, Math.round(sx * frac)), py = Math.max(3, Math.round(sy * frac));
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+      return {
+        x0: Math.max(1, Math.floor(Math.min(x0 - px, cx - minSpan / 2))),
+        x1: Math.min(meta.lenA, Math.ceil(Math.max(x1 + px, cx + minSpan / 2))),
+        y0: Math.max(1, Math.floor(Math.min(y0 - py, cy - minSpan / 2))),
+        y1: Math.min(meta.lenB, Math.ceil(Math.max(y1 + py, cy + minSpan / 2))),
+      };
+    }
+
+    function selectPatch(pid) {
+      st.brushedIndices = null;
+      st.pinnedContact = null;
+      if (!pid || st.selectedPatchId === pid) {
+        st.selectedPatchId = null;
+        st.zoomBox = null;
+        renderAll();
+        if (typeof opts.onClear3D === 'function') opts.onClear3D();
+        return;
+      }
+      st.selectedPatchId = pid;
+      const p = st.patches.find((x) => x.id === pid);
+      if (p) st.zoomBox = computePaddedBox(p.spanA[0], p.spanA[1], p.spanB[0], p.spanB[1]);
+      renderAll();
+      emitSelectionTo3D(true);
+    }
+
+    function renderLegend() {
+      const el = q('[data-l2d="legend"]');
+      if (st.lens === 'pae') {
+        el.innerHTML = `
+          <span class="l2d-leg-k">PAE (sym):</span>
+          <span class="num">0 Å</span>
+          <span class="l2d-ramp" style="background:linear-gradient(90deg,#004D44 0%,#00776B 25%,#2B82A4 52%,#CE8F26 78%,#DFA375 100%)"></span>
+          <span class="num">${st.maxPae.toFixed(0)} Å</span>
+          <span class="muted">· pLDDT on axes</span>
+        `;
+      } else if (st.lens === 'consensus') {
+        const hist = [0, 0, 0, 0, 0, 0];
+        for (let i = 0; i < st.filtered.length; i++) hist[d.n_ranks[st.filtered[i]]]++;
+        el.innerHTML = `<span class="l2d-leg-k">Models:</span><span class="l2d-swatches">${[5, 4, 3, 2, 1].map((r) => `<span class="l2d-sw"><i style="background:${CONS_COLS[r]}"></i>${r}/5 (${hist[r]})</span>`).join('')}</span>`;
+      } else {
+        el.innerHTML = `
+          <span class="l2d-leg-k" title="PAE(A→B) minus PAE(B→A)">ΔPAE:</span>
+          <span class="l2d-pa">${escHtml(meta.geneA)} tighter</span>
+          <span class="l2d-ramp" style="width:76px;background:linear-gradient(90deg,#00776B 0%,#B4C0CD 50%,#C13E15 100%)"></span>
+          <span class="l2d-pb">${escHtml(meta.geneB)} tighter</span>
+        `;
+      }
+      const bSub = q('[data-l2d="bridge-sub"]');
+      if (bSub) {
+        bSub.textContent = st.lens === 'pae' ? 'PAE-colored ribbons · click patch'
+          : st.lens === 'consensus' ? 'Consensus-colored · click patch'
+          : 'Directionality ΔPAE · click patch';
+      }
+    }
+
+    function drawBreakMarkX(ctx, cx, y) {
+      ctx.save();
+      ctx.strokeStyle = '#627085';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(cx - 4, y + 4); ctx.lineTo(cx, y - 4);
+      ctx.moveTo(cx, y + 4); ctx.lineTo(cx + 4, y - 4);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawBreakMarkY(ctx, x, cy) {
+      ctx.save();
+      ctx.strokeStyle = '#627085';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(x - 4, cy + 4); ctx.lineTo(x + 4, cy);
+      ctx.moveTo(x - 4, cy); ctx.lineTo(x + 4, cy - 4);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function renderMatrix() {
+      const stage = q('[data-l2d="mx-stage"]');
+      const canvas = q('[data-l2d="mx-canvas"]');
+      const emptyEl = q('[data-l2d="mx-empty"]');
+      if (!stage || !canvas) return;
+
+      const nFilt = st.filtered.length;
+      emptyEl.hidden = nFilt > 0;
+      q('[data-l2d="reset-zoom"]').hidden = !st.zoomBox;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const W = Math.max(240, Math.floor(stage.clientWidth));
+      const H = Math.max(240, Math.floor(stage.clientHeight));
+      if (canvas.width !== W * dpr || canvas.height !== H * dpr) {
+        canvas.width = W * dpr;
+        canvas.height = H * dpr;
+      }
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+
+      const compact = W < 400;
+      const padL = compact ? 62 : 68;
+      const padT = compact ? 36 : 40;
+      const padR = 14;
+      const padB = 32;
+      const plotW = Math.max(80, W - padL - padR);
+      const plotH = Math.max(80, H - padT - padB);
+
+      const basis = nFilt ? st.filtered : Array.from({ length: d.n }, (_, k) => k);
+      const actA = [], actB = [];
+      for (let i = 0; i < basis.length; i++) { actA.push(d.res_i[basis[i]]); actB.push(d.res_j[basis[i]]); }
+
+      const mapX = buildAxisMap(meta.lenA, actA, st.mode, st.zoomBox ? [st.zoomBox.x0, st.zoomBox.x1] : null, plotW);
+      const mapY = buildAxisMap(meta.lenB, actB, st.mode, st.zoomBox ? [st.zoomBox.y0, st.zoomBox.y1] : null, plotH);
+
+      const scopeEl = q('[data-l2d="mx-scope"]');
+      if (st.zoomBox) {
+        scopeEl.textContent = `${st.selectedPatchId ? st.selectedPatchId + ' · ' : ''}A:${st.zoomBox.x0}–${st.zoomBox.x1} × B:${st.zoomBox.y0}–${st.zoomBox.y1}`;
+      } else if (st.mode === 'compressed' && (mapX.isBroken || mapY.isBroken)) {
+        scopeEl.textContent = `Compressed · ${mapX.segments.length}×${mapY.segments.length} blocks`;
+      } else {
+        const sx0 = mapX.segments[0].start, sx1 = mapX.segments[mapX.segments.length - 1].end;
+        const sy0 = mapY.segments[0].start, sy1 = mapY.segments[mapY.segments.length - 1].end;
+        scopeEl.textContent = `A:${sx0}–${sx1} × B:${sy0}–${sy1}`;
+      }
+
+      const xOf = (r) => { const p = mapX.resToPx(r); return p == null ? null : padL + p; };
+      const yOf = (r) => { const p = mapY.resToPx(r); return p == null ? null : padT + p; };
+
+      st.layout = { W, H, padL, padT, padR, padB, plotW, plotH, mapX, mapY, xOf, yOf, domHitsA: [], domHitsB: [] };
+
+      // Plot background
+      ctx.fillStyle = '#FAFCFE';
+      ctx.fillRect(padL, padT, plotW, plotH);
+
+      // Broken-axis gray gutters inside plot
+      ctx.fillStyle = '#EDF1F6';
+      for (const g of mapX.gutters) ctx.fillRect(padL + g.px0, padT, g.px1 - g.px0, plotH);
+      for (const g of mapY.gutters) ctx.fillRect(padL, padT + g.px0, plotW, g.px1 - g.px0);
+
+      // Segment gridlines & tick collection (collision-filtered)
+      const ticksX = [], ticksY = [];
+      ctx.strokeStyle = '#EDF1F5';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (const seg of mapX.segments) {
+        for (const r of ticksForSegment(seg, compact ? 42 : 52)) {
+          const x = padL + mapX.resToPx(r);
+          if (!ticksX.length || Math.abs(x - ticksX[ticksX.length - 1].x) >= (compact ? 30 : 36)) {
+            ticksX.push({ r, x });
+            ctx.moveTo(Math.round(x) + 0.5, padT); ctx.lineTo(Math.round(x) + 0.5, padT + plotH);
+          }
+        }
+      }
+      for (const seg of mapY.segments) {
+        for (const r of ticksForSegment(seg, compact ? 28 : 34)) {
+          const y = padT + mapY.resToPx(r);
+          if (!ticksY.length || Math.abs(y - ticksY[ticksY.length - 1].y) >= (compact ? 20 : 24)) {
+            ticksY.push({ r, y });
+            ctx.moveTo(padL, Math.round(y) + 0.5); ctx.lineTo(padL + plotW, Math.round(y) + 0.5);
+          }
+        }
+      }
+      ctx.stroke();
+
+      // Pfam domain tracks & pLDDT strips (aligned per compressed/contiguous segment)
+      const domTrackY = padT - 20, domTrackH = 11;
+      const domTrackW = compact ? 10 : 11, domTrackX = padL - (compact ? 18 : 20);
+
+      for (const seg of mapX.segments) {
+        ctx.fillStyle = '#EEF2F6';
+        ctx.fillRect(padL + seg.px0, domTrackY, seg.pxLen, domTrackH);
+        for (const dm of meta.domainsA) {
+          const lo = Math.max(dm.start, seg.start), hi = Math.min(dm.end, seg.end);
+          if (lo > hi) continue;
+          const sx = padL + mapX.resEdgeToPx(lo, false), ex = padL + mapX.resEdgeToPx(hi, true);
+          const bw = Math.max(2, ex - sx);
+          ctx.fillStyle = '#CBE7E3';
+          ctx.fillRect(sx, domTrackY, bw, domTrackH);
+          ctx.strokeStyle = '#00776B';
+          ctx.lineWidth = 0.7;
+          ctx.strokeRect(sx + 0.35, domTrackY + 0.35, Math.max(1, bw - 0.7), domTrackH - 0.7);
+          st.layout.domHitsA.push({ x: sx, y: domTrackY, w: bw, h: domTrackH, dm });
+        }
+      }
+      // Grouped Pfam labels on top track with crisp pill halos for repeats
+      ctx.font = '600 9.5px "IBM Plex Sans", system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center';
+      for (const seg of mapX.segments) {
+        for (const g of groupDomainBlocks(meta.domainsA)) {
+          const lo = Math.max(g.start, seg.start), hi = Math.min(g.end, seg.end);
+          if (lo > hi) continue;
+          const sx = padL + mapX.resEdgeToPx(lo, false), ex = padL + mapX.resEdgeToPx(hi, true);
+          const bw = ex - sx;
+          const lbl = g.count > 1 && lo === g.start && hi === g.end ? `${g.short} ×${g.count}` : g.short;
+          const tw = ctx.measureText(lbl).width;
+          if (bw >= tw + 6) {
+            const cx = (sx + ex) / 2;
+            if (g.count > 1) {
+              ctx.fillStyle = '#E0F2F1';
+              ctx.fillRect(cx - tw / 2 - 3, domTrackY + 1, tw + 6, domTrackH - 2);
+            }
+            ctx.fillStyle = '#004D40';
+            ctx.fillText(lbl, cx, domTrackY + domTrackH / 2 + 0.5);
+          }
+        }
+      }
+
+      for (const seg of mapY.segments) {
+        ctx.fillStyle = '#EEF2F6';
+        ctx.fillRect(domTrackX, padT + seg.px0, domTrackW, seg.pxLen);
+        for (const dm of meta.domainsB) {
+          const lo = Math.max(dm.start, seg.start), hi = Math.min(dm.end, seg.end);
+          if (lo > hi) continue;
+          const sy = padT + mapY.resEdgeToPx(lo, false), ey = padT + mapY.resEdgeToPx(hi, true);
+          const bh = Math.max(2, ey - sy);
+          ctx.fillStyle = '#F7CFC4';
+          ctx.fillRect(domTrackX, sy, domTrackW, bh);
+          ctx.strokeStyle = '#C13E15';
+          ctx.lineWidth = 0.7;
+          ctx.strokeRect(domTrackX + 0.35, sy + 0.35, domTrackW - 0.7, Math.max(1, bh - 0.7));
+          st.layout.domHitsB.push({ x: domTrackX, y: sy, w: domTrackW, h: bh, dm });
+        }
+      }
+      for (const seg of mapY.segments) {
+        for (const g of groupDomainBlocks(meta.domainsB)) {
+          const lo = Math.max(g.start, seg.start), hi = Math.min(g.end, seg.end);
+          if (lo > hi) continue;
+          const sy = padT + mapY.resEdgeToPx(lo, false), ey = padT + mapY.resEdgeToPx(hi, true);
+          const bh = ey - sy;
+          const lbl = g.count > 1 && lo === g.start && hi === g.end ? `${g.short} ×${g.count}` : g.short;
+          const tw = ctx.measureText(lbl).width;
+          if (bh >= tw + 6) {
+            const cy = (sy + ey) / 2;
+            if (g.count > 1) {
+              ctx.fillStyle = '#FBE9E7';
+              ctx.fillRect(domTrackX + 1, cy - tw / 2 - 3, domTrackW - 2, tw + 6);
+            }
+            ctx.save();
+            ctx.translate(domTrackX + domTrackW / 2 + 0.5, cy);
+            ctx.rotate(-Math.PI / 2);
+            ctx.fillStyle = '#7D2915';
+            ctx.fillText(lbl, 0, 0);
+            ctx.restore();
+          }
+        }
+      }
+
+      // Per-residue mean pLDDT margin strips
+      const plddtA = new Map(), plddtB = new Map();
+      for (let i = 0; i < st.filtered.length; i++) {
+        const k = st.filtered[i];
+        plddtA.set(d.res_i[k], d.plddt_i[k]);
+        plddtB.set(d.res_j[k], d.plddt_j[k]);
+      }
+      ctx.fillStyle = '#F2F5F8';
+      for (const seg of mapX.segments) ctx.fillRect(padL + seg.px0, padT - 7, seg.pxLen, 5);
+      for (const seg of mapY.segments) ctx.fillRect(padL - 8, padT + seg.px0, 5, seg.pxLen);
+      for (const [r, val] of plddtA) {
+        const px = xOf(r);
+        if (px == null) continue;
+        ctx.fillStyle = plddtColor(val);
+        const w = Math.max(2, Math.min(10, mapX.avgPxPerRes));
+        ctx.fillRect(px - w / 2, padT - 7, w, 5);
+      }
+      for (const [r, val] of plddtB) {
+        const py = yOf(r);
+        if (py == null) continue;
+        ctx.fillStyle = plddtColor(val);
+        const h = Math.max(2, Math.min(10, mapY.avgPxPerRes));
+        ctx.fillRect(padL - 8, py - h / 2, 5, h);
+      }
+
+      // Clip interior for contacts, patch boxes, crosshairs, brush
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(padL, padT, plotW, plotH);
+      ctx.clip();
+
+      const drawOrder = Array.from(st.filtered);
+      drawOrder.sort((k1, k2) => (
+        st.lens === 'asymmetry'
+          ? Math.abs(d.pae_ij[k1] - d.pae_ji[k1]) - Math.abs(d.pae_ij[k2] - d.pae_ji[k2])
+          : (d.n_ranks[k1] - d.n_ranks[k2]) || (d.pae[k2] - d.pae[k1])
+      ));
+
+      const cellW = Math.max(5.0, Math.min(20, mapX.avgPxPerRes * 0.92));
+      const cellH = Math.max(5.0, Math.min(20, mapY.avgPxPerRes * 0.92));
+      const activePid = st.selectedPatchId || st.hoveredPatchId;
+      const brushSet = st.brushedIndices ? new Set(st.brushedIndices) : null;
+
+      for (let i = 0; i < drawOrder.length; i++) {
+        const k = drawOrder[i];
+        const cx = xOf(d.res_i[k]), cy = yOf(d.res_j[k]);
+        if (cx == null || cy == null) continue;
+        const p = st.patchByContact.get(k);
+        const dimmed = brushSet ? !brushSet.has(k) : (activePid && (!p || p.id !== activePid));
+        ctx.globalAlpha = dimmed ? 0.14 : 0.95;
+        ctx.fillStyle = contactColor(d, k, st.lens);
+        const rx = cx - cellW / 2, ry = cy - cellH / 2;
+        if (cellW >= 7 && cellH >= 7) { roundRect(ctx, rx, ry, cellW, cellH, 1.5); ctx.fill(); }
+        else ctx.fillRect(rx, ry, cellW, cellH);
+      }
+      ctx.globalAlpha = 1;
+
+      // Subtle patch bounding boxes + collision-free P# labels
+      const labeledRects = [];
+      const toFrame = st.selectedPatchId
+        ? st.patches.filter((p) => p.id === st.selectedPatchId)
+        : st.patches.slice(0, Math.min(st.patches.length, 8));
+
+      for (const p of toFrame) {
+        let minPx = Infinity, maxPx = -Infinity, minPy = Infinity, maxPy = -Infinity;
+        for (let i = 0; i < p.indices.length; i++) {
+          const k = p.indices[i], px = xOf(d.res_i[k]), py = yOf(d.res_j[k]);
+          if (px == null || py == null) continue;
+          if (px < minPx) minPx = px; if (px > maxPx) maxPx = px;
+          if (py < minPy) minPy = py; if (py > maxPy) maxPy = py;
+        }
+        if (!Number.isFinite(minPx)) continue;
+        const col = patchLensColor(p, st.lens, d.paeCutoff);
+        const bx0 = minPx - cellW / 2 - 4, bx1 = maxPx + cellW / 2 + 4;
+        const by0 = minPy - cellH / 2 - 4, by1 = maxPy + cellH / 2 + 4;
+        const isEmph = st.selectedPatchId === p.id || st.hoveredPatchId === p.id;
+
+        ctx.save();
+        ctx.strokeStyle = col;
+        ctx.globalAlpha = isEmph ? 0.95 : 0.58;
+        ctx.lineWidth = isEmph ? 1.8 : 1.15;
+        if (!isEmph) ctx.setLineDash([4, 3]);
+        roundRect(ctx, bx0, by0, Math.max(12, bx1 - bx0), Math.max(12, by1 - by0), 4);
+        ctx.stroke();
+        ctx.restore();
+
+        const tagW = 24, tagH = 14;
+        const clampX = (x) => Math.max(padL + 3, Math.min(padL + plotW - tagW - 3, x));
+        const clampY = (y) => Math.max(padT + 3, Math.min(padT + plotH - tagH - 3, y));
+        const cands = [
+          { x: clampX(bx0), y: by0 - tagH - 2, ok: by0 - tagH - 2 >= padT + 2 },
+          { x: bx0 - tagW - 3, y: clampY(by0), ok: bx0 - tagW - 3 >= padL + 2 },
+          { x: clampX(bx0), y: by1 + 2, ok: by1 + 2 + tagH <= padT + plotH - 2 },
+          { x: bx1 + 3, y: clampY(by0), ok: bx1 + 3 + tagW <= padL + plotW - 2 },
+        ];
+        const hitPrev = (c) => labeledRects.some((r) => !(c.x + tagW + 2 < r.x || c.x > r.x + r.w + 2 || c.y + tagH + 2 < r.y || c.y > r.y + r.h + 2));
+        const chosen = cands.find((c) => c.ok && !hitPrev(c)) || (isEmph ? { x: clampX(bx0), y: clampY(by0 - tagH - 2) } : null);
+        if (chosen) {
+          labeledRects.push({ x: chosen.x, y: chosen.y, w: tagW, h: tagH });
+          ctx.fillStyle = isEmph ? col : 'rgba(255,255,255,0.94)';
+          roundRect(ctx, chosen.x, chosen.y, tagW, tagH, 3);
+          ctx.fill();
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.font = '700 9.5px "IBM Plex Mono", monospace';
+          ctx.fillStyle = isEmph ? '#fff' : '#17263A';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(p.id, chosen.x + tagW / 2, chosen.y + tagH / 2 + 0.5);
+        }
+      }
+
+      // Hover / Pinned crosshairs
+      let hairX = null, hairY = null, hairRA = null, hairRB = null;
+      const focusK = st.hoveredContact != null ? st.hoveredContact : st.pinnedContact;
+      if (focusK != null) {
+        hairX = xOf(d.res_i[focusK]); hairY = yOf(d.res_j[focusK]);
+        hairRA = d.res_i[focusK]; hairRB = d.res_j[focusK];
+      } else if (st.hoveredAxis) {
+        hairX = xOf(st.hoveredAxis.rA); hairY = yOf(st.hoveredAxis.rB);
+        hairRA = st.hoveredAxis.rA; hairRB = st.hoveredAxis.rB;
+      }
+
+      if (hairX != null && hairY != null) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(23, 38, 58, 0.34)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(Math.round(hairX) + 0.5, padT); ctx.lineTo(Math.round(hairX) + 0.5, padT + plotH);
+        ctx.moveTo(padL, Math.round(hairY) + 0.5); ctx.lineTo(padL + plotW, Math.round(hairY) + 0.5);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (focusK != null) {
+          ctx.strokeStyle = '#17263A';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(hairX - cellW / 2 - 2, hairY - cellH / 2 - 2, cellW + 4, cellH + 4);
+        }
+        ctx.restore();
+      }
+      if (st.pinnedContact != null && st.pinnedContact !== st.hoveredContact) {
+        const px = xOf(d.res_i[st.pinnedContact]), py = yOf(d.res_j[st.pinnedContact]);
+        if (px != null && py != null) {
+          ctx.save();
+          ctx.strokeStyle = '#1A5276';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.arc(px, py, Math.max(cellW, cellH) * 0.72 + 3, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Active drag marquee (zoom or 3D brush select)
+      if (st.drag && st.drag.moved) {
+        const rx = Math.min(st.drag.x0, st.drag.x1), ry = Math.min(st.drag.y0, st.drag.y1);
+        const rw = Math.abs(st.drag.x1 - st.drag.x0), rh = Math.abs(st.drag.y1 - st.drag.y0);
+        const isBrush = st.drag.kind === 'brush';
+        ctx.fillStyle = isBrush ? 'rgba(0, 119, 107, 0.14)' : 'rgba(26, 82, 118, 0.12)';
+        ctx.fillRect(rx, ry, rw, rh);
+        ctx.strokeStyle = isBrush ? '#00776B' : '#1A5276';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash(isBrush ? [] : [4, 2]);
+        ctx.strokeRect(rx, ry, rw, rh);
+        ctx.setLineDash([]);
+        if (isBrush && rw > 12 && rh > 12) {
+          const tag = `${st.drag.count} pairs → 3D`;
+          ctx.font = '600 10.5px "IBM Plex Mono", monospace';
+          const tw = ctx.measureText(tag).width + 10;
+          const tx = Math.min(padL + plotW - tw - 4, rx + 4);
+          const ty = Math.max(padT + 4, ry - 20);
+          ctx.fillStyle = '#00776B';
+          roundRect(ctx, tx, ty, tw, 17, 4);
+          ctx.fill();
+          ctx.fillStyle = '#fff';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(tag, tx + 5, ty + 8.5);
+        }
+      }
+      ctx.restore();
+
+      // Plot frame
+      ctx.strokeStyle = '#CFD8E2';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(padL + 0.5, padT + 0.5, plotW - 1, plotH - 1);
+
+      // Broken-axis '//' marks on X and Y axes
+      for (const g of mapX.gutters) drawBreakMarkX(ctx, padL + (g.px0 + g.px1) / 2, padT + plotH);
+      for (const g of mapY.gutters) drawBreakMarkY(ctx, padL, padT + (g.px0 + g.px1) / 2);
+
+      // Numeric axis ticks
+      ctx.font = compact ? '500 9.5px "IBM Plex Mono", monospace' : '500 10.5px "IBM Plex Mono", monospace';
+      ctx.fillStyle = '#526072';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      for (const tk of ticksX) {
+        ctx.beginPath(); ctx.moveTo(tk.x, padT + plotH); ctx.lineTo(tk.x, padT + plotH + 4); ctx.strokeStyle = '#9BA9B8'; ctx.stroke();
+        ctx.fillText(String(tk.r), tk.x, padT + plotH + 5);
+      }
+
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      const tickAnchorX = domTrackX - 2;
+      for (const tk of ticksY) {
+        ctx.beginPath(); ctx.moveTo(tickAnchorX, tk.y); ctx.lineTo(tickAnchorX - 3, tk.y); ctx.strokeStyle = '#9BA9B8'; ctx.stroke();
+        ctx.fillText(String(tk.r), tickAnchorX - 5, tk.y);
+      }
+
+      // Axis-pinned hairline residue badges (from Cand A)
+      if (hairX != null && hairRA != null && hairX >= padL && hairX <= padL + plotW) {
+        const lbl = String(hairRA);
+        ctx.font = '600 10px "IBM Plex Mono", monospace';
+        const bw = Math.max(22, ctx.measureText(lbl).width + 8), bh = 15;
+        const bx = Math.max(padL, Math.min(padL + plotW - bw, hairX - bw / 2));
+        ctx.fillStyle = '#17263A';
+        roundRect(ctx, bx, padT + plotH + 3, bw, bh, 3);
+        ctx.fill();
+        ctx.fillStyle = '#fff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(lbl, bx + bw / 2, padT + plotH + 3 + bh / 2 + 0.5);
+      }
+      if (hairY != null && hairRB != null && hairY >= padT && hairY <= padT + plotH) {
+        const lbl = String(hairRB);
+        ctx.font = '600 10px "IBM Plex Mono", monospace';
+        const bw = Math.max(22, ctx.measureText(lbl).width + 8), bh = 15;
+        const bx = Math.max(16, tickAnchorX - bw - 2);
+        const by = Math.max(padT, Math.min(padT + plotH - bh, hairY - bh / 2));
+        ctx.fillStyle = '#17263A';
+        roundRect(ctx, bx, by, bw, bh, 3);
+        ctx.fill();
+        ctx.fillStyle = '#fff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(lbl, bx + bw / 2, by + bh / 2 + 0.5);
+      }
+
+      // Protein A top title + Protein B rotated left title
+      ctx.font = '700 11.5px "IBM Plex Sans", system-ui, sans-serif';
+      ctx.fillStyle = '#00776B';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(`${meta.geneA} (A · ${meta.lenA} aa)`, padL, 4);
+
+      ctx.font = '500 10.5px "IBM Plex Sans", system-ui, sans-serif';
+      ctx.fillStyle = '#627085';
+      ctx.textAlign = 'right';
+      ctx.fillText('Pfam + pLDDT', padL + plotW, 5);
+
+      ctx.font = compact ? '700 10px "IBM Plex Sans", system-ui, sans-serif' : '700 11px "IBM Plex Sans", system-ui, sans-serif';
+      ctx.fillStyle = '#C13E15';
+      ctx.save();
+      ctx.translate(compact ? 8 : 10, padT + plotH / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${meta.geneB} (B · ${meta.lenB} aa)`, 0, 0);
+      ctx.restore();
+    }
+
+    // Active-lens colored Linear Contact Bridge + core threads + non-overlapping P# pills (Cand B upgrade)
+    function renderBridge() {
+      const svg = q('[data-l2d="bridge-svg"]');
+      const stage = q('[data-l2d="bridge-stage"]');
+      if (!svg || !stage) return;
+
+      const W = Math.max(260, Math.floor(stage.clientWidth) - 10);
+      const H = 136;
+      svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+
+      const padL = 10, padR = 10;
+      const barW = Math.max(120, W - padL - padR);
+      const yA = 23, yB = 100, barH = 13;
+      const yRibTop = yA + barH + 4, yRibBot = yB - 4;
+      const xA = (r) => padL + ((r - 1) / Math.max(1, meta.lenA - 1)) * barW;
+      const xB = (r) => padL + ((r - 1) / Math.max(1, meta.lenB - 1)) * barW;
+      const ym = (yRibTop + yRibBot) / 2;
+
+      const els = [];
+      els.push(`<text x="${padL}" y="13" font-family="IBM Plex Sans, sans-serif" font-size="11" font-weight="700" fill="#00776B">${escHtml(meta.geneA)} <tspan font-weight="500" fill="#627085" font-family="IBM Plex Mono, monospace" font-size="10">1–${meta.lenA} aa</tspan></text>`);
+      els.push(`<text x="${padL}" y="${H - 4}" font-family="IBM Plex Sans, sans-serif" font-size="11" font-weight="700" fill="#C13E15">${escHtml(meta.geneB)} <tspan font-weight="500" fill="#627085" font-family="IBM Plex Mono, monospace" font-size="10">1–${meta.lenB} aa</tspan></text>`);
+
+      const activePid = st.selectedPatchId || st.hoveredPatchId;
+      // Draw lower-confidence patches first so strong 5/5 / low-PAE cores sit cleanly on top
+      const ordered = [...st.patches].sort((p, q) => (p.maxRanks - q.maxRanks) || (q.meanPae - p.meanPae));
+      for (const p of ordered) {
+        let a0 = xA(p.spanA[0]), a1 = xA(p.spanA[1]);
+        let b0 = xB(p.spanB[0]), b1 = xB(p.spanB[1]);
+        if (a1 - a0 < 5) { const m = (a0 + a1) / 2; a0 = m - 2.5; a1 = m + 2.5; }
+        if (b1 - b0 < 5) { const m = (b0 + b1) / 2; b0 = m - 2.5; b1 = m + 2.5; }
+
+        const isEmph = activePid === p.id;
+        const isDim = activePid && activePid !== p.id;
+        const col = patchLensColor(p, st.lens, d.paeCutoff);
+        const confFactor = st.lens === 'asymmetry'
+          ? Math.min(1, 0.35 + Math.abs(p.meanPaeAB - p.meanPaeBA) / 4.5)
+          : Math.max(0.15, p.meanClis) * (0.45 + 0.11 * p.maxRanks);
+        const baseOp = Math.min(0.46, 0.14 + 0.32 * confFactor);
+        const op = isEmph ? 0.68 : isDim ? 0.06 : baseOp;
+        const sOp = isEmph ? 0.95 : isDim ? 0.12 : Math.min(0.72, 0.25 + 0.45 * confFactor);
+        const pathD = `M ${a0.toFixed(1)} ${yRibTop} L ${a1.toFixed(1)} ${yRibTop} C ${a1.toFixed(1)} ${ym.toFixed(1)}, ${b1.toFixed(1)} ${ym.toFixed(1)}, ${b1.toFixed(1)} ${yRibBot} L ${b0.toFixed(1)} ${yRibBot} C ${b0.toFixed(1)} ${ym.toFixed(1)}, ${a0.toFixed(1)} ${ym.toFixed(1)}, ${a0.toFixed(1)} ${yRibTop} Z`;
+        els.push(`<path class="l2d-ribbon" data-pid="${escHtml(p.id)}" d="${pathD}" fill="${col}" fill-opacity="${op.toFixed(2)}" stroke="${col}" stroke-opacity="${sOp.toFixed(2)}" stroke-width="${isEmph ? 1.4 : 0.75}"/>`);
+      }
+
+      // Subtle high-confidence individual contact threads (capped at 75 so zero spaghetti)
+      const act = Array.from(activeIndices());
+      let threads = act;
+      if (threads.length > 75) {
+        threads = threads.slice().sort((x, y) => (d.n_ranks[y] - d.n_ranks[x]) || (d.pae[x] - d.pae[y])).slice(0, 75);
+      }
+      threads.sort((x, y) => (d.pae[y] - d.pae[x]));
+      for (const k of threads) {
+        const p = st.patchByContact.get(k);
+        if (activePid && (!p || p.id !== activePid)) continue;
+        const xa = xA(d.res_i[k]), xb = xB(d.res_j[k]);
+        const col = contactColor(d, k, st.lens);
+        const op = Math.min(0.75, 0.2 + 0.48 * d.clis[k] * (0.4 + 0.12 * d.n_ranks[k]));
+        const sw = 0.55 + 0.65 * (d.n_ranks[k] / 5);
+        els.push(`<path d="M ${xa.toFixed(1)} ${yRibTop} C ${xa.toFixed(1)} ${ym.toFixed(1)}, ${xb.toFixed(1)} ${ym.toFixed(1)}, ${xb.toFixed(1)} ${yRibBot}" fill="none" stroke="${col}" stroke-opacity="${op.toFixed(2)}" stroke-width="${sw.toFixed(2)}" pointer-events="none"/>`);
+      }
+
+      // Backbone bars A & B
+      els.push(`<rect x="${padL}" y="${yA}" width="${barW}" height="${barH}" rx="4" fill="#EEF2F6" stroke="#D2DCE6" stroke-width="0.8"/>`);
+      els.push(`<rect x="${padL}" y="${yB}" width="${barW}" height="${barH}" rx="4" fill="#EEF2F6" stroke="#D2DCE6" stroke-width="0.8"/>`);
+
+      // Pfam domain blocks + repeat halos
+      for (const dm of meta.domainsA) {
+        const sx = xA(dm.start), ex = xA(dm.end);
+        els.push(`<rect x="${sx.toFixed(1)}" y="${yA}" width="${Math.max(2.5, ex - sx).toFixed(1)}" height="${barH}" rx="2.5" fill="#BFE2DD" stroke="#00776B" stroke-width="0.65"><title>${escHtml(dm.name)} ${dm.start}–${dm.end}</title></rect>`);
+      }
+      for (const g of groupDomainBlocks(meta.domainsA)) {
+        const sx = xA(g.start), ex = xA(g.end), bw = ex - sx;
+        const lbl = g.count > 1 ? `${g.short}×${g.count}` : g.short;
+        const pw = lbl.length * 5.2 + 6;
+        if (bw >= pw) {
+          const cx = (sx + ex) / 2;
+          if (g.count > 1) els.push(`<rect x="${(cx - pw / 2).toFixed(1)}" y="${yA + 1.5}" width="${pw.toFixed(1)}" height="${barH - 3}" rx="2" fill="#E0F2F1" pointer-events="none"/>`);
+          els.push(`<text x="${cx.toFixed(1)}" y="${yA + 9.4}" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="8.5" font-weight="600" fill="#004D40" pointer-events="none">${escHtml(lbl)}</text>`);
+        }
+      }
+
+      for (const dm of meta.domainsB) {
+        const sx = xB(dm.start), ex = xB(dm.end);
+        els.push(`<rect x="${sx.toFixed(1)}" y="${yB}" width="${Math.max(2.5, ex - sx).toFixed(1)}" height="${barH}" rx="2.5" fill="#F6CBBF" stroke="#C13E15" stroke-width="0.65"><title>${escHtml(dm.name)} ${dm.start}–${dm.end}</title></rect>`);
+      }
+      for (const g of groupDomainBlocks(meta.domainsB)) {
+        const sx = xB(g.start), ex = xB(g.end), bw = ex - sx;
+        const lbl = g.count > 1 ? `${g.short}×${g.count}` : g.short;
+        const pw = lbl.length * 5.2 + 6;
+        if (bw >= pw) {
+          const cx = (sx + ex) / 2;
+          if (g.count > 1) els.push(`<rect x="${(cx - pw / 2).toFixed(1)}" y="${yB + 1.5}" width="${pw.toFixed(1)}" height="${barH - 3}" rx="2" fill="#FBE9E7" pointer-events="none"/>`);
+          els.push(`<text x="${cx.toFixed(1)}" y="${yB + 9.4}" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="8.5" font-weight="600" fill="#7D2915" pointer-events="none">${escHtml(lbl)}</text>`);
+        }
+      }
+
+      // Dedicated outside-bar contact tick gutters
+      const sA = new Set(), sB = new Set();
+      for (let i = 0; i < act.length; i++) { sA.add(d.res_i[act[i]]); sB.add(d.res_j[act[i]]); }
+      for (const r of sA) els.push(`<line x1="${xA(r).toFixed(1)}" y1="${yA + barH + 1}" x2="${xA(r).toFixed(1)}" y2="${yRibTop}" stroke="#00776B" stroke-width="1.3" pointer-events="none"/>`);
+      for (const r of sB) els.push(`<line x1="${xB(r).toFixed(1)}" y1="${yRibBot}" x2="${xB(r).toFixed(1)}" y2="${yB - 1}" stroke="#C13E15" stroke-width="1.3" pointer-events="none"/>`);
+
+      // Compact non-overlapping P1..P4 badges on bridge ribbons
+      const placed = [];
+      const lanes = [yRibTop + 14, ym, yRibBot - 14];
+      const maxBadges = W < 360 ? 3 : 4;
+      for (const p of st.patches.slice(0, maxBadges)) {
+        if (activePid && activePid !== p.id) continue;
+        const mx = ((xA((p.spanA[0] + p.spanA[1]) / 2) + xB((p.spanB[0] + p.spanB[1]) / 2)) / 2);
+        const bw = 22, bh = 13;
+        const cx = Math.max(padL + bw / 2, Math.min(padL + barW - bw / 2, mx));
+        let chosenY = null;
+        for (const ly of lanes) {
+          if (!placed.some((o) => Math.abs(cx - o.x) < bw + 6 && Math.abs(ly - o.y) < bh + 3)) { chosenY = ly; break; }
+        }
+        if (chosenY == null) continue;
+        placed.push({ x: cx, y: chosenY });
+        const col = patchLensColor(p, st.lens, d.paeCutoff);
+        const isEmph = activePid === p.id;
+        els.push(`<g pointer-events="none"><rect x="${(cx - bw / 2).toFixed(1)}" y="${(chosenY - bh / 2).toFixed(1)}" width="${bw}" height="${bh}" rx="3" fill="${isEmph ? col : 'rgba(255,255,255,0.92)'}" stroke="${col}" stroke-width="0.9"/><text x="${cx.toFixed(1)}" y="${(chosenY + 3.2).toFixed(1)}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="8.5" font-weight="700" fill="${isEmph ? '#fff' : '#17263A'}">${escHtml(p.id)}</text></g>`);
+      }
+
+      // Live dark hover/pin single-contact Bezier thread
+      const focusK = st.hoveredContact != null ? st.hoveredContact : st.pinnedContact;
+      if (focusK != null) {
+        const xa = xA(d.res_i[focusK]), xb = xB(d.res_j[focusK]);
+        els.push(`<path d="M ${xa.toFixed(1)} ${yRibTop} C ${xa.toFixed(1)} ${ym.toFixed(1)}, ${xb.toFixed(1)} ${ym.toFixed(1)}, ${xb.toFixed(1)} ${yRibBot}" fill="none" stroke="#17263A" stroke-width="2" pointer-events="none"/>`);
+        els.push(`<circle cx="${xa.toFixed(1)}" cy="${yRibTop}" r="3.1" fill="#00776B" stroke="#fff" stroke-width="1.2" pointer-events="none"/>`);
+        els.push(`<circle cx="${xb.toFixed(1)}" cy="${yRibBot}" r="3.1" fill="#C13E15" stroke="#fff" stroke-width="1.2" pointer-events="none"/>`);
+      }
+
+      if (!st.patches.length) {
+        els.push(`<text x="${W / 2}" y="${ym + 3}" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="11.5" fill="#627085">No contacts pass filter</text>`);
+      }
+
+      svg.innerHTML = els.join('');
+
+      svg.querySelectorAll('.l2d-ribbon').forEach((el) => {
+        const pid = el.dataset.pid;
+        const p = st.patches.find((x) => x.id === pid);
+        el.onclick = () => selectPatch(pid);
+        el.onmouseenter = (ev) => {
+          st.hoveredPatchId = pid;
+          renderMatrix();
+          svg.querySelectorAll('.l2d-ribbon').forEach((r) => {
+            const me = r.dataset.pid === pid;
+            r.setAttribute('fill-opacity', me ? '0.72' : '0.08');
+            r.setAttribute('stroke-width', me ? '1.5' : '0.6');
+          });
+          if (p) showTip(formatPatchTooltip(p), ev.clientX, ev.clientY);
+        };
+        el.onmousemove = (ev) => { if (p) showTip(formatPatchTooltip(p), ev.clientX, ev.clientY); };
+        el.onmouseleave = () => {
+          st.hoveredPatchId = null;
+          hideTip();
+          renderMatrix();
+          renderBridge();
+        };
+      });
+    }
+
+    // Rich clamped tooltip with model indices [1,3] & plain-English directionality (Cand B upgrade)
+    function formatContactTooltip(k) {
+      const rA = d.res_i[k], rB = d.res_j[k];
+      const aaA = meta.seqA ? meta.seqA[rA - 1] || '' : '';
+      const aaB = meta.seqB ? meta.seqB[rB - 1] || '' : '';
+      const dA = domainAt(meta.domainsA, rA), dB = domainAt(meta.domainsB, rB);
+      const p = st.patchByContact.get(k);
+      const mIdx = rankIndices(d.rank_mask[k]);
+      const dots = [1, 2, 3, 4, 5].map((n) => `<i class="${mIdx.includes(n) ? 'on' : ''}"></i>`).join('');
+      const diff = d.pae_ij[k] - d.pae_ji[k];
+      const dirTxt = Math.abs(diff) < 0.75
+        ? `Symmetric frames (Δ ${diff >= 0 ? '+' : ''}${diff.toFixed(1)} Å)`
+        : diff < 0
+          ? `${escHtml(meta.geneA)} frame tighter (Δ ${diff.toFixed(1)} Å)`
+          : `${escHtml(meta.geneB)} frame tighter (Δ +${diff.toFixed(1)} Å)`;
+      const pCol = p ? patchLensColor(p, st.lens, d.paeCutoff) : '#627085';
+      return `
+        <div class="l2d-gt-h">
+          <span class="l2d-gt-a">${escHtml(meta.geneA)} ${aaA}${rA}</span>
+          <span style="color:#9FB3C8">↔</span>
+          <span class="l2d-gt-b">${escHtml(meta.geneB)} ${aaB}${rB}</span>
+          ${p ? `<span class="l2d-gt-p" style="background:${pCol}">${escHtml(p.id)}</span>` : ''}
+        </div>
+        <div class="l2d-gt-row"><span>Consensus</span><b>${d.n_ranks[k]}/5 models [${mIdx.join(',')}] <span class="l2d-gt-dots">${dots}</span></b></div>
+        <div class="l2d-gt-row"><span>PAE mean / cLIS</span><b>${d.pae[k].toFixed(2)} Å · ${d.clis[k].toFixed(3)}</b></div>
+        <div class="l2d-gt-row"><span>PAE A→B vs B→A</span><b>${d.pae_ij[k].toFixed(1)} vs ${d.pae_ji[k].toFixed(1)} Å</b></div>
+        <div class="l2d-gt-row"><span>Directionality</span><b style="font-family:var(--sans)">${dirTxt}</b></div>
+        <div class="l2d-gt-row"><span>pLDDT (A / B)</span><b>${d.plddt_i[k]} / ${d.plddt_j[k]}</b></div>
+        <div class="l2d-gt-sub">${escHtml(dA ? dA.name : 'Outside Pfam')} ↔ ${escHtml(dB ? dB.name : 'Outside Pfam')}</div>
+      `;
+    }
+
+    function formatPatchTooltip(p) {
+      const domA = patchDomainTag(meta.domainsA, d.res_i, p.indices, meta.lenA);
+      const domB = patchDomainTag(meta.domainsB, d.res_j, p.indices, meta.lenB);
+      const diff = p.meanPaeAB - p.meanPaeBA;
+      const dirTxt = Math.abs(diff) < 0.75
+        ? 'Symmetric frames'
+        : diff < 0 ? `${escHtml(meta.geneA)} frame tighter (Δ ${diff.toFixed(1)} Å)` : `${escHtml(meta.geneB)} frame tighter (Δ +${diff.toFixed(1)} Å)`;
+      return `
+        <div class="l2d-gt-h">
+          <span class="l2d-gt-p" style="background:${patchLensColor(p, st.lens, d.paeCutoff)}">${escHtml(p.id)}</span>
+          <span>${p.nContacts} pairs · mean PAE ${p.meanPae.toFixed(1)} Å</span>
+        </div>
+        <div class="l2d-gt-row"><span class="l2d-gt-a">${escHtml(meta.geneA)} ${p.spanA[0]}–${p.spanA[1]} (${escHtml(domA)})</span></div>
+        <div class="l2d-gt-row"><span class="l2d-gt-b">${escHtml(meta.geneB)} ${p.spanB[0]}–${p.spanB[1]} (${escHtml(domB)})</span></div>
+        <div class="l2d-gt-row"><span>Models (max / 5/5)</span><b>${p.maxRanks}/5 · ${Math.round(p.consensusFrac * 100)}%</b></div>
+        <div class="l2d-gt-row"><span>PAE A→B vs B→A</span><b>${p.meanPaeAB.toFixed(1)} vs ${p.meanPaeBA.toFixed(1)} Å</b></div>
+        <div class="l2d-gt-row"><span>Directionality</span><b style="font-family:var(--sans)">${dirTxt}</b></div>
+        <div class="l2d-gt-sub">Click ribbon to zoom &amp; highlight in 3D</div>
+      `;
+    }
+
+    function renderAnchors() {
+      const list = q('[data-l2d="anchors"]');
+      const act = Array.from(activeIndices());
+      const scope = st.brushedIndices ? `Brushed · ${act.length}p` : st.selectedPatchId ? `${st.selectedPatchId} · ${act.length}p` : `${act.length}p`;
+      q('[data-l2d="anc-cnt"]').textContent = scope;
+      const tBtn = q('[data-l2d="toggle-tbl"]');
+      tBtn.textContent = `${st.showFullTable ? '▾ Hide' : '▸ View'} all ${act.length} pairs table`;
+      tBtn.setAttribute('aria-expanded', String(st.showFullTable));
+      q('[data-l2d="anc-note"]').textContent = st.anchorSort === 'asym' ? 'Sorted by |PAE A→B − B→A|' : 'Sorted by consensus, PAE';
+
+      if (!act.length) {
+        list.innerHTML = `<div class="l2d-anc-empty">No anchor contacts under current filter.</div>`;
+        return;
+      }
+
+      if (st.anchorSort === 'asym') {
+        act.sort((x, y) => (Math.abs(d.pae_ij[y] - d.pae_ji[y]) - Math.abs(d.pae_ij[x] - d.pae_ji[x])) || (d.pae[x] - d.pae[y]));
+      } else {
+        act.sort((x, y) => (d.n_ranks[y] - d.n_ranks[x]) || (d.pae[x] - d.pae[y]));
+      }
+
+      list.innerHTML = act.slice(0, 6).map((k) => {
+        const rA = d.res_i[k], rB = d.res_j[k];
+        const aaA = meta.seqA ? meta.seqA[rA - 1] || '' : '';
+        const aaB = meta.seqB ? meta.seqB[rB - 1] || '' : '';
+        const dA = domainAt(meta.domainsA, rA), dB = domainAt(meta.domainsB, rB);
+        const p = st.patchByContact.get(k);
+        const pCol = p ? patchLensColor(p, st.lens, d.paeCutoff) : '#94A3B8';
+        const r = d.n_ranks[k];
+        const cBg = r === 5 ? '#DFF2EF' : r === 4 ? '#E3F0F8' : r === 3 ? '#F5EEDB' : '#F1F3F6';
+        const cFg = r === 5 ? '#005B52' : r === 4 ? '#1A5276' : r === 3 ? '#7A5200' : '#627085';
+        const diff = d.pae_ij[k] - d.pae_ji[k];
+        const aCls = Math.abs(diff) < 0.75 ? 'sym' : diff < 0 ? 'a-anch' : 'b-anch';
+        const aTxt = Math.abs(diff) < 0.75 ? 'sym' : `Δ${diff > 0 ? '+' : ''}${diff.toFixed(1)}`;
+        const on = st.pinnedContact === k;
+        const domTxt = [dA ? shortDomain(dA.name) : '', dB ? shortDomain(dB.name) : ''].filter(Boolean).join('↔');
+        return `
+          <div class="l2d-arow${on ? ' on' : ''}" data-k="${k}" tabindex="0" role="button" aria-pressed="${on}">
+            <span class="l2d-aptag"><span class="l2d-pdot" style="background:${pCol}"></span>${p && !st.selectedPatchId ? escHtml(p.id) : ''}</span>
+            <span class="l2d-apair">
+              <span class="l2d-sa">${aaA}${rA}</span>
+              <span class="muted">↔</span>
+              <span class="l2d-sb">${aaB}${rB}</span>
+              ${domTxt ? `<span class="l2d-ad">${escHtml(domTxt)}</span>` : ''}
+            </span>
+            <span class="l2d-acons" style="background:${cBg};color:${cFg}">${r}/5</span>
+            <span class="l2d-apae">${d.pae[k].toFixed(1)} Å</span>
+            <span class="l2d-aasym ${aCls}">${aTxt}</span>
+          </div>
+        `;
+      }).join('');
+
+      list.querySelectorAll('.l2d-arow').forEach((row) => {
+        const k = +row.dataset.k;
+        row.onclick = () => pinContact(k);
+        row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pinContact(k); } };
+        row.onmouseenter = (ev) => {
+          st.hoveredContact = k;
+          renderMatrix();
+          renderBridge();
+          showTip(formatContactTooltip(k), ev.clientX, ev.clientY);
+          if (typeof opts.onHover3D === 'function') opts.onHover3D({ resA: d.res_i[k], resB: d.res_j[k] });
+        };
+        row.onmouseleave = () => {
+          st.hoveredContact = null;
+          hideTip();
+          renderMatrix();
+          renderBridge();
+          if (typeof opts.onHover3D === 'function') opts.onHover3D(null);
+        };
+      });
+    }
+
+    function pinContact(k) {
+      if (st.pinnedContact === k) {
+        st.pinnedContact = null;
+        renderAll();
+        if (!hasExplicitSelection() && typeof opts.onClear3D === 'function') opts.onClear3D();
+        else emitSelectionTo3D(true);
+        return;
+      }
+      st.pinnedContact = k;
+      renderAll();
+      emitSelectionTo3D(true);
+    }
+
+    function renderFullTable() {
+      const act = Array.from(activeIndices());
+      const qStr = st.tblSearch.trim().toLowerCase();
+      const rows = [];
+      for (const k of act) {
+        const rA = d.res_i[k], rB = d.res_j[k];
+        const aaA = meta.seqA ? meta.seqA[rA - 1] || '' : '';
+        const aaB = meta.seqB ? meta.seqB[rB - 1] || '' : '';
+        const dA = domainAt(meta.domainsA, rA), dB = domainAt(meta.domainsB, rB);
+        const p = st.patchByContact.get(k);
+        const domA = dA ? shortDomain(dA.name) : '–', domB = dB ? shortDomain(dB.name) : '–';
+        const pid = p ? p.id : '–';
+        if (qStr) {
+          const hay = `${pid} ${aaA}${rA} ${aaB}${rB} ${domA} ${domB} ${dA ? dA.name : ''} ${dB ? dB.name : ''}`.toLowerCase();
+          if (!hay.includes(qStr)) continue;
+        }
+        rows.push({
+          k, pid, pNum: p ? +p.id.slice(1) : 999,
+          resA: rA, aaA, domA, resB: rB, aaB, domB,
+          ranks: d.n_ranks[k], mIdx: rankIndices(d.rank_mask[k]).join(','),
+          pae: d.pae[k], paeAB: d.pae_ij[k], paeBA: d.pae_ji[k],
+          asym: Math.abs(d.pae_ij[k] - d.pae_ji[k]), clis: d.clis[k],
+          plddt: (d.plddt_i[k] + d.plddt_j[k]) / 2, pi: d.plddt_i[k], pj: d.plddt_j[k],
+          pCol: p ? patchLensColor(p, st.lens, d.paeCutoff) : '#94A3B8',
+        });
+      }
+      const col = st.tblSortCol, dir = st.tblSortAsc ? 1 : -1;
+      rows.sort((x, y) => {
+        if (col === 'patch') return (x.pNum - y.pNum) * dir || (x.pae - y.pae);
+        if (col === 'domA' || col === 'domB') return x[col].localeCompare(y[col]) * dir;
+        if (col === 'ranks') return (x.ranks - y.ranks) * dir || (x.pae - y.pae);
+        return (x[col] - y[col]) * dir;
+      });
+      q('[data-l2d="tbl-sum"]').textContent = `Showing ${rows.length} of ${act.length} contacts`;
+      const tbody = q('[data-l2d="tbl-body"]');
+      tbody.innerHTML = rows.map((r) => `
+        <tr data-k="${r.k}" class="${st.pinnedContact === r.k ? 'on' : ''}">
+          <td class="num"><span class="l2d-pdot" style="background:${r.pCol};margin-right:5px;vertical-align:middle"></span>${escHtml(r.pid)}</td>
+          <td class="num l2d-sa">${r.aaA}${r.resA}</td>
+          <td>${escHtml(r.domA)}</td>
+          <td class="num l2d-sb">${r.aaB}${r.resB}</td>
+          <td>${escHtml(r.domB)}</td>
+          <td class="n" title="Models [${r.mIdx}]">${r.ranks}/5</td>
+          <td class="n">${r.pae.toFixed(2)}</td>
+          <td class="n">${r.paeAB.toFixed(1)}</td>
+          <td class="n">${r.paeBA.toFixed(1)}</td>
+          <td class="n">${r.asym.toFixed(1)}</td>
+          <td class="n">${r.clis.toFixed(3)}</td>
+          <td class="n">${r.pi} / ${r.pj}</td>
+        </tr>
+      `).join('');
+      tbody.querySelectorAll('tr').forEach((tr) => { tr.onclick = () => pinContact(+tr.dataset.k); });
+      qAll('[data-l2d="tbl"] th[data-col]').forEach((th) => {
+        th.classList.toggle('sorted', th.dataset.col === col);
+        th.classList.toggle('asc', th.dataset.col === col && st.tblSortAsc);
+      });
+    }
+
+    // Hit-test 2D canvas
+    function hitTestMatrix(clientX, clientY) {
+      const L = st.layout, canvas = q('[data-l2d="mx-canvas"]');
+      if (!L || !canvas) return { kind: 'none' };
+      const rect = canvas.getBoundingClientRect();
+      const px = clientX - rect.left, py = clientY - rect.top;
+      for (const h of L.domHitsA) if (px >= h.x && px <= h.x + h.w && py >= h.y && py <= h.y + h.h) return { kind: 'domA', dm: h.dm };
+      for (const h of L.domHitsB) if (px >= h.x && px <= h.x + h.w && py >= h.y && py <= h.y + h.h) return { kind: 'domB', dm: h.dm };
+      if (px < L.padL || px > L.padL + L.plotW || py < L.padT || py > L.padT + L.plotH) return { kind: 'none' };
+
+      let bestK = null, bestDist = 14;
+      for (let i = 0; i < st.filtered.length; i++) {
+        const k = st.filtered[i];
+        const cx = L.xOf(d.res_i[k]), cy = L.yOf(d.res_j[k]);
+        if (cx == null || cy == null) continue;
+        const dist = Math.hypot(px - cx, py - cy);
+        if (dist < bestDist) { bestDist = dist; bestK = k; }
+      }
+      if (bestK != null) return { kind: 'contact', k: bestK };
+      const rA = L.mapX.pxToRes(px - L.padL), rB = L.mapY.pxToRes(py - L.padT);
+      return { kind: 'plot', rA, rB };
+    }
+
+    // Exports: CSV, ChimeraX .pb (';' comments), Vector SVG, 2x PNG, ChimeraX select, Markdown
+    function triggerDl(filename, content, mime) {
+      const blob = content instanceof Blob ? content : new Blob([content], { type: mime });
+      const u = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = u; a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(u), 2000);
+    }
+
+    function copyText(txt, btn, okLbl = 'Copied ✓') {
+      const prev = btn ? btn.textContent : '';
+      const flash = (ok) => {
+        if (!btn) return;
+        btn.textContent = ok ? okLbl : 'Copy failed';
+        setTimeout(() => { if (btn) btn.textContent = prev; }, 1400);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(() => flash(true), () => flash(false));
+      } else {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = txt; ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+          document.body.appendChild(ta); ta.select();
+          const ok = document.execCommand('copy'); ta.remove(); flash(ok);
+        } catch (_e) { flash(false); }
+      }
+    }
+
+    function buildVectorSvg() {
+      const L = st.layout;
+      const mxW = L ? L.W : 640, mxH = L ? L.H : 370;
+      const bridgeSvg = q('[data-l2d="bridge-svg"]');
+      const bInner = bridgeSvg ? bridgeSvg.innerHTML : '';
+      const bVb = bridgeSvg ? (bridgeSvg.getAttribute('viewBox') || '0 0 420 136').split(' ').map(Number) : [0, 0, 420, 136];
+      const pad = 20, headH = 42, bH = 148;
+      const totalW = mxW + pad * 2, totalH = headH + mxH + bH + pad * 3;
+      const out = [
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}" height="${totalH}" viewBox="0 0 ${totalW} ${totalH}" style="background:#fff;font-family:'IBM Plex Sans',Helvetica,sans-serif">`,
+        `<rect width="100%" height="100%" fill="#FFFFFF"/>`,
+        `<text x="${pad}" y="24" font-size="16" font-weight="700" fill="#17263A">${escHtml(meta.geneA)} × ${escHtml(meta.geneB)} · 2D Contacts (${escHtml(st.lens)})</text>`,
+        `<text x="${pad}" y="40" font-size="11.5" fill="#627085">${activeIndices().length} pairs · ≥${st.minRanks}/5 models · PAE ≤ ${st.maxPae.toFixed(1)} Å · ${st.patches.length} patches</text>`,
+      ];
+      if (L) {
+        const ox = pad, oy = headH + 8;
+        out.push(`<g transform="translate(${ox},${oy})">`);
+        out.push(`<rect x="${L.padL}" y="${L.padT}" width="${L.plotW}" height="${L.plotH}" fill="#FAFCFE" stroke="#CFD8E2"/>`);
+        const cellW = Math.max(4.5, Math.min(18, L.mapX.avgPxPerRes * 0.92));
+        const cellH = Math.max(4.5, Math.min(18, L.mapY.avgPxPerRes * 0.92));
+        for (let i = 0; i < st.filtered.length; i++) {
+          const k = st.filtered[i], cx = L.xOf(d.res_i[k]), cy = L.yOf(d.res_j[k]);
+          if (cx == null || cy == null) continue;
+          out.push(`<rect x="${(cx - cellW / 2).toFixed(1)}" y="${(cy - cellH / 2).toFixed(1)}" width="${cellW.toFixed(1)}" height="${cellH.toFixed(1)}" rx="1" fill="${contactColor(d, k, st.lens)}"/>`);
+        }
+        out.push(`<text x="${L.padL}" y="14" font-size="11.5" font-weight="700" fill="#00776B">${escHtml(meta.geneA)} (${meta.lenA} aa)</text>`);
+        out.push(`<text transform="translate(11,${(L.padT + L.plotH / 2).toFixed(1)}) rotate(-90)" text-anchor="middle" font-size="11" font-weight="700" fill="#C13E15">${escHtml(meta.geneB)} (${meta.lenB} aa)</text>`);
+        out.push(`</g>`);
+      }
+      out.push(`<svg x="${pad}" y="${headH + mxH + pad * 1.6}" width="${mxW}" height="${bH}" viewBox="${bVb.join(' ')}">${bInner}</svg>`);
+      out.push(`</svg>`);
+      return out.join('\n');
+    }
+
+    function exportPng() {
+      const mxCanvas = q('[data-l2d="mx-canvas"]'), svgEl = q('[data-l2d="bridge-svg"]');
+      if (!mxCanvas || !svgEl) return;
+      const svgUrl = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svgEl)], { type: 'image/svg+xml;charset=utf-8' }));
+      const img = new Image();
+      img.onload = () => {
+        const pad = 20, headH = 44, dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const mw = Math.round(mxCanvas.width / dpr), mh = Math.round(mxCanvas.height / dpr), bh = 148;
+        const out = document.createElement('canvas');
+        out.width = (mw + pad * 2) * 2; out.height = (headH + mh + bh + pad * 3) * 2;
+        const c = out.getContext('2d');
+        c.scale(2, 2);
+        c.fillStyle = '#FFFFFF'; c.fillRect(0, 0, mw + pad * 2, headH + mh + bh + pad * 3);
+        c.fillStyle = '#17263A'; c.font = '700 16px "Archivo", sans-serif';
+        c.fillText(`${meta.geneA} × ${meta.geneB} · 2D Contacts (${st.lens})`, pad, 24);
+        c.fillStyle = '#627085'; c.font = '500 11.5px "IBM Plex Sans", sans-serif';
+        c.fillText(`${activeIndices().length} pairs · ≥${st.minRanks}/5 models · PAE ≤ ${st.maxPae.toFixed(1)} Å · ${st.patches.length} patches`, pad, 40);
+        c.drawImage(mxCanvas, pad, headH + 8, mw, mh);
+        c.drawImage(img, pad, headH + mh + pad * 1.4, mw, bh);
+        URL.revokeObjectURL(svgUrl);
+        out.toBlob((blob) => { if (blob) triggerDl(`atlas_${meta.geneA}_${meta.geneB}_2d.png`, blob, 'image/png'); }, 'image/png');
+      };
+      img.src = svgUrl;
+    }
+
+    function getSummary() {
+      return {
+        totalContacts: d.n,
+        filteredContacts: st.filtered.length,
+        minModels: st.minRanks,
+        maxPae: st.maxPae,
+        lens: st.lens,
+        mode: st.mode,
+        selectedPatch: st.selectedPatchId,
+        nPatches: st.patches.length,
+        bytesFetched: d.meta ? d.meta.bytesFetched : null,
+        patches: st.patches.slice(0, 12).map((p) => ({
+          id: p.id,
+          contacts: p.nContacts,
+          spanA: `${p.spanA[0]}-${p.spanA[1]}`,
+          domainA: patchDomainTag(meta.domainsA, d.res_i, p.indices, meta.lenA),
+          spanB: `${p.spanB[0]}-${p.spanB[1]}`,
+          domainB: patchDomainTag(meta.domainsB, d.res_j, p.indices, meta.lenB),
+          meanPae: +p.meanPae.toFixed(2),
+          meanPaeAB: +p.meanPaeAB.toFixed(2),
+          meanPaeBA: +p.meanPaeBA.toFixed(2),
+          maxModels: p.maxRanks,
+          consensus5Frac: +p.consensusFrac.toFixed(3),
+        })),
+      };
+    }
+
+    function getMarkdown() {
+      const s = getSummary();
+      const lines = [
+        `## 2D Residue-Pair Contacts`,
+        `- **Filtered contacts**: ${s.filteredContacts} of ${s.totalContacts} pairs (≥${s.minModels}/5 models, PAE ≤ ${s.maxPae.toFixed(1)} Å) · **Patches**: ${s.nPatches}`,
+      ];
+      if (s.patches.length) {
+        lines.push(`| Patch | ${meta.geneA} span | ${meta.geneB} span | Pairs | Mean PAE | A→B / B→A | Max models |`);
+        lines.push(`|---|---|---|---:|---:|---:|---:|`);
+        for (const p of s.patches.slice(0, 8)) {
+          lines.push(`| ${p.id} | ${p.spanA} (${p.domainA}) | ${p.spanB} (${p.domainB}) | ${p.contacts} | ${p.meanPae.toFixed(1)} Å | ${p.meanPaeAB.toFixed(1)} / ${p.meanPaeBA.toFixed(1)} Å | ${p.maxModels}/5 |`);
+        }
+      }
+      return lines.join('\n');
+    }
+
+    // Wire interactive listeners
+    q('[data-l2d="cons"]').onclick = (e) => {
+      const b = e.target.closest('button[data-r]');
+      if (!b) return;
+      st.minRanks = +b.dataset.r;
+      recompute();
+    };
+    q('[data-l2d="pae"]').oninput = (e) => {
+      st.maxPae = parseFloat(e.target.value);
+      q('[data-l2d="pae-val"]').textContent = `${st.maxPae.toFixed(1)} Å`;
+      recompute();
+    };
+    q('[data-l2d="lens"]').onclick = (e) => {
+      const b = e.target.closest('button[data-lens]');
+      if (!b) return;
+      st.lens = b.dataset.lens;
+      qAll('[data-l2d="lens"] button').forEach((x) => x.classList.toggle('on', x.dataset.lens === st.lens));
+      if (st.lens === 'asymmetry') st.anchorSort = 'asym';
+      else if (st.anchorSort === 'asym') st.anchorSort = 'score';
+      qAll('[data-l2d="asort"] button').forEach((x) => x.classList.toggle('on', x.dataset.asort === st.anchorSort));
+      renderAll();
+    };
+    q('[data-l2d="mode"]').onclick = (e) => {
+      const b = e.target.closest('button[data-mode]');
+      if (!b) return;
+      st.mode = b.dataset.mode;
+      st.zoomBox = null;
+      if (st.mode === 'full') st.selectedPatchId = null;
+      qAll('[data-l2d="mode"] button').forEach((x) => x.classList.toggle('on', x.dataset.mode === st.mode));
+      renderAll();
+    };
+    q('[data-l2d="brush-btn"]').onclick = (e) => {
+      st.brushMode = !st.brushMode;
+      e.currentTarget.setAttribute('aria-pressed', String(st.brushMode));
+      e.currentTarget.classList.toggle('on', st.brushMode);
+      q('[data-l2d="mx-stage"]').style.cursor = st.brushMode ? 'cell' : 'crosshair';
+    };
+    q('[data-l2d="reset-zoom"]').onclick = () => clearSelectionState(true);
+    q('[data-l2d="reset-filters"]').onclick = () => {
+      st.minRanks = 1;
+      st.maxPae = d.paeCutoff || 12;
+      st.selectedPatchId = null;
+      st.brushedIndices = null;
+      st.zoomBox = null;
+      q('[data-l2d="pae"]').value = String(st.maxPae);
+      q('[data-l2d="pae-val"]').textContent = `${st.maxPae.toFixed(1)} Å`;
+      recompute();
+    };
+    q('[data-l2d="asort"]').onclick = (e) => {
+      const b = e.target.closest('button[data-asort]');
+      if (!b) return;
+      st.anchorSort = b.dataset.asort;
+      qAll('[data-l2d="asort"] button').forEach((x) => x.classList.toggle('on', x.dataset.asort === st.anchorSort));
+      renderAnchors();
+    };
+    q('[data-l2d="copy-cx"]').onclick = (e) => {
+      const cmd = chimeraxSelectCmd();
+      if (cmd) copyText(cmd, e.currentTarget);
+    };
+    q('[data-l2d="sync-3d"]').onclick = (e) => {
+      emitSelectionTo3D(true);
+      const b = e.currentTarget, prev = b.textContent;
+      b.textContent = 'Synced ✓';
+      setTimeout(() => { b.textContent = prev; }, 1200);
+    };
+    q('[data-l2d="toggle-tbl"]').onclick = () => {
+      st.showFullTable = !st.showFullTable;
+      q('[data-l2d="tbl-drawer"]').hidden = !st.showFullTable;
+      renderAnchors();
+      if (st.showFullTable) renderFullTable();
+    };
+    q('[data-l2d="tbl-q"]').oninput = (e) => { st.tblSearch = e.target.value; renderFullTable(); };
+    qAll('[data-l2d="tbl"] th[data-col]').forEach((th) => {
+      th.onclick = () => {
+        const c = th.dataset.col;
+        if (st.tblSortCol === c) st.tblSortAsc = !st.tblSortAsc;
+        else { st.tblSortCol = c; st.tblSortAsc = (c === 'pae' || c === 'patch' || c === 'resA' || c === 'resB'); }
+        renderFullTable();
+      };
+    });
+
+    qAll('[data-l2d="exp-menu"] [data-exp]').forEach((btn) => {
+      btn.onclick = () => {
+        const kind = btn.dataset.exp;
+        q('[data-l2d="exp-menu"]').open = false;
+        const act = activeIndices();
+        const stem = `atlas_${meta.geneA}_${meta.geneB}${st.selectedPatchId ? '_' + st.selectedPatchId : ''}`;
+        if (kind === 'csv') triggerDl(`${stem}_contacts.csv`, exportCsv(d, meta, { indices: act, patches: st.patches }), 'text/csv;charset=utf-8');
+        else if (kind === 'pb' || kind === 'pb-patch') {
+          const cb = kind === 'pb-patch' ? 'patch' : (st.lens === 'consensus' ? 'consensus' : 'pae');
+          triggerDl(`${stem}_${cb}.pb`, exportChimeraXPb(d, meta, { indices: act, colorBy: cb, patches: st.patches }), 'text/plain;charset=utf-8');
+        }
+        else if (kind === 'svg') triggerDl(`${stem}_2d.svg`, buildVectorSvg(), 'image/svg+xml;charset=utf-8');
+        else if (kind === 'png') exportPng();
+        else if (kind === 'cx-sel') copyText(chimeraxSelectCmd(), q('[data-l2d="copy-cx"]'));
+        else if (kind === 'md') copyText(getMarkdown(), null);
+      };
+    });
+
+    const onDocClick = (e) => {
+      if (!cardEl.isConnected) { document.removeEventListener('click', onDocClick); return; }
+      const em = q('[data-l2d="exp-menu"]');
+      if (em && em.open && !em.contains(e.target)) em.open = false;
+    };
+    document.addEventListener('click', onDocClick);
+
+    // 2D Canvas interactions: hover crosshair + axis pills, click pin, drag zoom, Shift+drag / Brush 3D
+    const canvas = q('[data-l2d="mx-canvas"]');
+    let suppressClick = false;
+
+    canvas.addEventListener('pointerdown', (e) => {
+      const L = st.layout;
+      if (!L || e.button !== 0) return;
+      const rect = canvas.getBoundingClientRect();
+      const px = e.clientX - rect.left, py = e.clientY - rect.top;
+      if (px >= L.padL && px <= L.padL + L.plotW && py >= L.padT && py <= L.padT + L.plotH) {
+        const useBrush = st.brushMode || e.shiftKey || (st.mode === 'compressed' && (L.mapX.isBroken || L.mapY.isBroken));
+        st.drag = { x0: px, y0: py, x1: px, y1: py, kind: useBrush ? 'brush' : 'zoom', moved: false, count: 0 };
+        suppressClick = false;
+      }
+    });
+
+    const onWinMove = (e) => {
+      if (!st.drag || !st.layout) return;
+      const rect = canvas.getBoundingClientRect(), L = st.layout;
+      const px = Math.max(L.padL, Math.min(L.padL + L.plotW, e.clientX - rect.left));
+      const py = Math.max(L.padT, Math.min(L.padT + L.plotH, e.clientY - rect.top));
+      if (Math.hypot(px - st.drag.x0, py - st.drag.y0) > 7) {
+        st.drag.moved = true;
+        st.drag.x1 = px; st.drag.y1 = py;
+        suppressClick = true;
+        if (st.drag.kind === 'brush') {
+          const xMin = Math.min(st.drag.x0, px), xMax = Math.max(st.drag.x0, px);
+          const yMin = Math.min(st.drag.y0, py), yMax = Math.max(st.drag.y0, py);
+          let c = 0;
+          for (let i = 0; i < st.filtered.length; i++) {
+            const k = st.filtered[i], cx = L.xOf(d.res_i[k]), cy = L.yOf(d.res_j[k]);
+            if (cx != null && cy != null && cx >= xMin && cx <= xMax && cy >= yMin && cy <= yMax) c++;
+          }
+          st.drag.count = c;
+        }
+        hideTip();
+        renderMatrix();
+      }
+    };
+
+    const onWinUp = () => {
+      if (!st.drag) return;
+      const dr = st.drag;
+      st.drag = null;
+      if (dr.moved && st.layout) {
+        const L = st.layout;
+        const xMin = Math.min(dr.x0, dr.x1), xMax = Math.max(dr.x0, dr.x1);
+        const yMin = Math.min(dr.y0, dr.y1), yMax = Math.max(dr.y0, dr.y1);
+        if (dr.kind === 'brush') {
+          const picked = [];
+          for (let i = 0; i < st.filtered.length; i++) {
+            const k = st.filtered[i], cx = L.xOf(d.res_i[k]), cy = L.yOf(d.res_j[k]);
+            if (cx != null && cy != null && cx >= xMin && cx <= xMax && cy >= yMin && cy <= yMax) picked.push(k);
+          }
+          if (picked.length) {
+            st.brushedIndices = Int32Array.from(picked);
+            st.selectedPatchId = null;
+            st.pinnedContact = null;
+            renderAll();
+            emitSelectionTo3D(true);
+            return;
+          }
+        } else {
+          const rX0 = L.mapX.pxToRes(xMin - L.padL), rX1 = L.mapX.pxToRes(xMax - L.padL);
+          const rY0 = L.mapY.pxToRes(yMin - L.padT), rY1 = L.mapY.pxToRes(yMax - L.padT);
+          if (rX0 != null && rX1 != null && rY0 != null && rY1 != null) {
+            st.zoomBox = {
+              x0: Math.max(1, Math.min(meta.lenA - 4, Math.min(rX0, rX1))),
+              x1: Math.min(meta.lenA, Math.max(Math.min(rX0, rX1) + 8, Math.max(rX0, rX1))),
+              y0: Math.max(1, Math.min(meta.lenB - 4, Math.min(rY0, rY1))),
+              y1: Math.min(meta.lenB, Math.max(Math.min(rY0, rY1) + 8, Math.max(rY0, rY1))),
+            };
+          }
+        }
+      }
+      renderMatrix();
+    };
+    window.addEventListener('pointermove', onWinMove);
+    window.addEventListener('pointerup', onWinUp);
+
+    canvas.addEventListener('mousemove', (e) => {
+      if (st.drag && st.drag.moved) return;
+      const hit = hitTestMatrix(e.clientX, e.clientY);
+      if (hit.kind === 'contact') {
+        st.hoveredAxis = null;
+        if (st.hoveredContact !== hit.k) {
+          st.hoveredContact = hit.k;
+          renderMatrix();
+          renderBridge();
+          if (typeof opts.onHover3D === 'function') opts.onHover3D({ resA: d.res_i[hit.k], resB: d.res_j[hit.k] });
+        }
+        showTip(formatContactTooltip(hit.k), e.clientX, e.clientY);
+      } else if (hit.kind === 'domA' || hit.kind === 'domB') {
+        if (st.hoveredContact != null || st.hoveredAxis) { st.hoveredContact = null; st.hoveredAxis = null; renderMatrix(); renderBridge(); }
+        const g = hit.kind === 'domA' ? meta.geneA : meta.geneB;
+        const cls = hit.kind === 'domA' ? 'l2d-gt-a' : 'l2d-gt-b';
+        showTip(`<div class="l2d-gt-h"><span class="${cls}">${escHtml(g)} · ${escHtml(hit.dm.name)}</span></div><div class="l2d-gt-row"><span>Span</span><b>${hit.dm.start}–${hit.dm.end} aa</b></div>`, e.clientX, e.clientY);
+      } else if (hit.kind === 'plot' && hit.rA != null && hit.rB != null) {
+        if (st.hoveredContact != null) {
+          st.hoveredContact = null;
+          renderBridge();
+          if (typeof opts.onHover3D === 'function') opts.onHover3D(null);
+        }
+        st.hoveredAxis = { rA: hit.rA, rB: hit.rB };
+        hideTip();
+        renderMatrix();
+      } else {
+        if (st.hoveredContact != null || st.hoveredAxis) {
+          st.hoveredContact = null;
+          st.hoveredAxis = null;
+          renderMatrix();
+          renderBridge();
+          if (typeof opts.onHover3D === 'function') opts.onHover3D(null);
+        }
+        hideTip();
+      }
+    });
+
+    canvas.addEventListener('mouseleave', () => {
+      if (st.hoveredContact != null || st.hoveredAxis) {
+        st.hoveredContact = null; st.hoveredAxis = null;
+        renderMatrix(); renderBridge();
+        if (typeof opts.onHover3D === 'function') opts.onHover3D(null);
+      }
+      hideTip();
+    });
+
+    canvas.addEventListener('click', (e) => {
+      if (suppressClick) { suppressClick = false; return; }
+      const hit = hitTestMatrix(e.clientX, e.clientY);
+      if (hit.kind === 'contact') pinContact(hit.k);
+    });
+
+    canvas.addEventListener('dblclick', () => { if (st.zoomBox) clearSelectionState(true); });
+
+    canvas.addEventListener('wheel', (e) => {
+      const L = st.layout;
+      if (!L || (st.mode === 'compressed' && (L.mapX.isBroken || L.mapY.isBroken))) return;
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const fx = Math.max(0, Math.min(1, (e.clientX - rect.left - L.padL) / L.plotW));
+      const fy = Math.max(0, Math.min(1, (e.clientY - rect.top - L.padT) / L.plotH));
+      const sx = L.mapX.segments[0], sy = L.mapY.segments[0];
+      const f = e.deltaY < 0 ? 0.78 : 1.28;
+      const nX = Math.max(16, Math.min(meta.lenA, Math.round(sx.span * f)));
+      const nY = Math.max(16, Math.min(meta.lenB, Math.round(sy.span * f)));
+      if (nX >= meta.lenA && nY >= meta.lenB) { st.zoomBox = null; }
+      else {
+        const aX = sx.start + fx * sx.span, aY = sy.start + fy * sy.span;
+        const x0 = Math.max(1, Math.min(meta.lenA - nX + 1, Math.round(aX - fx * nX)));
+        const y0 = Math.max(1, Math.min(meta.lenB - nY + 1, Math.round(aY - fy * nY)));
+        st.zoomBox = { x0, x1: Math.min(meta.lenA, x0 + nX - 1), y0, y1: Math.min(meta.lenB, y0 + nY - 1) };
+      }
+      renderMatrix();
+    }, { passive: false });
+
+    let ro = null, rRaf = 0;
+    if (typeof ResizeObserver === 'function') {
+      ro = new ResizeObserver(() => {
+        if (st.destroyed) return;
+        cancelAnimationFrame(rRaf);
+        rRaf = requestAnimationFrame(() => { if (!st.destroyed && cardEl.isConnected) { renderMatrix(); renderBridge(); } });
+      });
+      ro.observe(cardEl);
+    }
+
+    recompute();
+
+    return {
+      setDomains(domsA, domsB) {
+        if (st.destroyed) return;
+        meta.domainsA = domsA || [];
+        meta.domainsB = domsB || [];
+        renderPatchStrip();
+        renderMatrix();
+        renderBridge();
+        renderAnchors();
+        if (st.showFullTable) renderFullTable();
+      },
+      clearSelection() {
+        if (!st.destroyed) clearSelectionState(false);
+      },
+      getSummary,
+      getMarkdown,
+      destroy() {
+        st.destroyed = true;
+        cancelAnimationFrame(rRaf);
+        if (ro) ro.disconnect();
+        window.removeEventListener('pointermove', onWinMove);
+        window.removeEventListener('pointerup', onWinUp);
+        document.removeEventListener('click', onDocClick);
+        if (localTip) { localTip.remove(); localTip = null; }
+      },
+    };
+  }
+
+  return {
+    VERSION: '1.1.0', HEADER_BYTES, ENTRY_BYTES, FENCE_KEY_BYTES, DIRECT_BUCKET_MAX_BYTES, FLAG_STORED_TRANSPOSED,
+    seqHash, sha256PureJs, readHeader, findEntry, fetchPair, fetchPairWithFallback, fetchPairByHash, fetchPairByHashWithFallback,
+    decodeBlob, decodeRaw, transpose: transposeDecoded, filter, detectPatches, domainAt, rankIndices,
+    exportCsv, exportChimeraXPb, clearCache, stats, AA3, mountPairCard,
+  };
+});
