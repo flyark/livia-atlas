@@ -6379,13 +6379,13 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
     const target = sb != null && !/\ballow-same-origin\b/.test(sb) ? '*' : (/^https?:$/i.test(location.protocol) ? location.origin : '*');
     try { f.contentWindow.postMessage(payload, target); } catch (_e) {}
   }
-  function monoSend(s) {   // LIVIA's color message (applyColorsToMolstarFrame), the interaction residues' cartoon thicker: a short stretch on a thin loop shows without atoms (the author, 2026-10-16)
+  function monoSend(s, resetCamera = false) {   // LIVIA's color message (applyColorsToMolstarFrame), the interaction residues' cartoon thicker: a short stretch on a thin loop shows without atoms (the author, 2026-10-16)
     const f = document.getElementById(s.frame); if (!f || !f.contentWindow) return;
     const mvs = buildMvsJson(monoComps(s), 'mmcif'), hot = new Set(MONO.mode === 'lir' && !(MONO.complete && !MONO.gray) ? (MONO.focus2D || ['faint', 'clir'].includes(MONO.shade) ? palCols(s).slice(1) : palCols(s)) : []);
     const walk = (n) => { if (!n || typeof n !== 'object') return;
       if (n.kind === 'representation' && n.params && n.params.type === 'cartoon' && (n.children || []).some((c) => c.kind === 'color' && hot.has(c.params.color))) n.params.size_factor = MONO_THICK;
       (n.children || []).forEach(walk); };
-    walk(mvs.root); postMonoMsg(f, { type: 'updateColors', mvsStr: JSON.stringify(mvs) });
+    walk(mvs.root); postMonoMsg(f, { type: 'updateColors', mvsStr: JSON.stringify(mvs), resetCamera: !!resetCamera });
   }
   function monoRecolor(s) { monoHead(s); if (s.shown && s.ready) monoSend(s); }
   async function monoSibling(s) {   // the gene's other entries with a model: the one that lines up best with the folded sequence (by length when it is not read yet)
@@ -6422,7 +6422,7 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
     if (stale(gen)) { s.loading = false; return; }
     s.entry = e; s.plddt = parseBfactorsPerResidue(text, 'cif'); monoMap(s); monoHead(s);
     app.querySelectorAll(`#mono-dl [data-dl="${s.k}"], #mono-dl [data-dl="${s.k}-cxc"]`).forEach((b) => { b.disabled = false; });
-    domainsOf(s.alt ? s.alt.acc : R.acc, e.seq).then((d) => { if (stale(gen)) return; s.doms = [...(d || [])].sort((x, y) => x.start - y.start).map((x, j) => ({ ...x, idx: j + 1, col: DOM3D_COLORS[j % DOM3D_COLORS.length] })); monoRecolor(s); if (MONO.mode === 'dom') monoKey(); }).catch(() => { s.doms = []; });   // D1, D2 … per protein, as on the protein page
+    domainsOf(s.alt ? s.alt.acc : R.acc, e.seq).then((d) => { if (stale(gen)) return; s.doms = [...(d || [])].sort((x, y) => x.start - y.start).map((x, j) => ({ ...x, idx: j + 1, col: DOM3D_COLORS[j % DOM3D_COLORS.length] })); if (MONO.mode === 'dom') { monoRecolor(s); monoKey(); } }).catch(() => { s.doms = []; });   // D1, D2 … per protein, as on the protein page
     const comps = monoComps(s);
     // A recolor sent while the viewer page is booting is lost, so once this frame says it is ready the colors go again
     const onReady = (ev) => { if (!ev.data || ev.data.type !== 'molstarReady') return; const f = document.getElementById(s.frame);
@@ -6430,7 +6430,6 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
       if (ev.source !== f.contentWindow) return;
       window.removeEventListener('message', onReady); s.ready = true;
       postMonoMsg(f, { type: 'setMonoControls', show: false });   // narrow frame: controls start collapsed via postMessage (sandbox-safe)
-      monoSend(s);   // always: the page was built without the thicker interaction cartoon
       const flushFocus = () => {
         if (s.pendingFocus && s.entry && s.mapOK && typeof focusMolstarResidue === 'function') {
           const sr = onModel(s, s.pendingFocus);
@@ -6440,9 +6439,13 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
         }
         return false;
       };
-      const fit = () => { const focused = flushFocus(); postMonoMsg(f, { type: 'resizeAndResetCamera', resetCamera: !focused }); };
-      requestAnimationFrame(() => requestAnimationFrame(fit));
-      let rt = 0, w0 = 0; new ResizeObserver(([en]) => { const w = Math.round(en.contentRect.width); if (!w || Math.abs(w - w0) < 8) return; w0 = w; clearTimeout(rt); rt = setTimeout(fit, 180); }).observe(f); };   // the frame resized: framed again
+      const focused = flushFocus();
+      // Pass resetCamera: !focused directly to updateColors so the initial MVS recolor never
+      // snapshots a half-settled boot camera and instead frames the full structure cleanly after load.
+      monoSend(s, !focused);
+      const fit = () => { const f2 = flushFocus(); postMonoMsg(f, { type: 'resizeAndResetCamera', resetCamera: !f2 }); };
+      let rt = 0, w0 = Math.round(f.getBoundingClientRect().width || 0);
+      new ResizeObserver(([en]) => { const w = Math.round(en.contentRect.width); if (!w || Math.abs(w - w0) < 8) return; w0 = w; clearTimeout(rt); rt = setTimeout(fit, 180); }).observe(f); };   // the frame resized: framed again
     window.addEventListener('message', onReady);
     // A narrow panel: LIVIA's page hides Mol*'s viewport buttons and controls panel there but keeps the panel's room, at the right or,
     // in Mol*'s portrait layout (a half-width window), at the bottom with the structure in a 75 px strip.
