@@ -4863,7 +4863,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
   function colorComponents() {
     const N = S.len || P.clen || 1, GRAY = '#e6e6e6', at = new Array(N + 1).fill(GRAY);
     if (V.mode === 'plddt' && S.plddt) { for (let sr = 1; sr <= N; sr++) { const v = S.plddt.get('A:' + sr); if (v != null) at[sr] = plddtCol(v); } }
-    else if (V.mode === 'am' && S.am) { for (let sr = 1; sr <= N; sr++) { const v = S.am[sr]; if (v != null && v >= V.amCut) at[sr] = amCol(v); } }
+    else if (V.mode === 'am' && S.am) { for (let sr = 1; sr <= N; sr++) { const v = S.am[sr]; if (v != null && v >= V.amCut) at[sr] = amCol(Math.round(v * 25) / 25); } }
     else if (V.mode === 'dom') { at.fill('#FFFFFF'); for (const d of domStruct()) for (let sr = Math.max(1, d.a); sr <= Math.min(N, d.b); sr++) if (at[sr] === '#FFFFFF') at[sr] = d.col; }
     else if (clustered() && S.mapOK) {   // cluster consensus: a residue takes a cluster's color when ≥ thr of its predictions contact it
       const byRes = {}, size = {};
