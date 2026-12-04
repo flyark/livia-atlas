@@ -481,9 +481,34 @@
   // =========================================================================
   // Hybrid C + B + A Interactive 2D Contact Workbench (window.L2D.mountPairCard)
   // =========================================================================
-  const PATCH_PAL = ['#00776B', '#C13E15', '#2471A3', '#7E3F8F', '#A66F00', '#2F7D4A', '#5E548E', '#8C564B'];
-  const CONS_COLS = ['#CBD5E1', '#CBD5E1', '#D69E2E', '#4B9DB8', '#1D7A74', '#005B52'];
+  const PATCH_PAL = ['#154E7A', '#0F766E', '#C2410C', '#5B4B8A', '#2A7FB0', '#2E7D5B', '#8C4A32', '#4B5563'];
+  const CONS_STOPS = [
+    [0.00, [203, 213, 225]], // #CBD5E1
+    [0.35, [142, 181, 212]], // #8EB5D4
+    [0.68, [48, 122, 174]],  // #307AAE
+    [1.00, [11, 37, 69]],    // #0B2545
+  ];
   const PATCH_CAP = 5;
+
+  function interpStops(stops, t) {
+    const uClamped = Math.max(0, Math.min(1, t));
+    let i = 0;
+    while (i < stops.length - 2 && uClamped > stops[i + 1][0]) i++;
+    const [t0, c0] = stops[i], [t1, c1] = stops[i + 1];
+    const u = (uClamped - t0) / (t1 - t0 || 1);
+    return [
+      Math.round(c0[0] + (c1[0] - c0[0]) * u),
+      Math.round(c0[1] + (c1[1] - c0[1]) * u),
+      Math.round(c0[2] + (c1[2] - c0[2]) * u),
+    ];
+  }
+
+  function consColor(r, maxModels = 5) {
+    const M = Math.max(1, maxModels || 5);
+    const frac = M <= 1 ? 1 : (Math.max(1, r) - 1) / (M - 1);
+    const [R, G, B] = interpStops(CONS_STOPS, frac);
+    return `rgb(${R},${G},${B})`;
+  }
 
   const escHtml = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -527,31 +552,26 @@
     return '#EB7A3C';
   }
 
+  const PAE_STOPS = [
+    [0.00, [11, 37, 69]],    // #0B2545 deep midnight navy (tightest PAE)
+    [0.24, [21, 78, 122]],   // #154E7A rich ocean navy
+    [0.50, [42, 127, 176]],  // #2A7FB0 crisp cerulean
+    [0.76, [102, 169, 209]], // #66A9D1 soft sky blue
+    [1.00, [176, 211, 232]], // #B0D3E8 pale glacier blue
+  ];
+
   function paeColor(pae, cutoff = 12) {
     const t = Math.max(0, Math.min(1, pae / (cutoff || 12)));
-    const stops = [
-      [0.00, [0, 77, 68]],
-      [0.25, [0, 119, 107]],
-      [0.52, [43, 130, 164]],
-      [0.78, [206, 143, 38]],
-      [1.00, [223, 163, 117]],
-    ];
-    let i = 0;
-    while (i < stops.length - 2 && t > stops[i + 1][0]) i++;
-    const [t0, c0] = stops[i], [t1, c1] = stops[i + 1];
-    const u = (t - t0) / (t1 - t0 || 1);
-    const r = Math.round(c0[0] + (c1[0] - c0[0]) * u);
-    const g = Math.round(c0[1] + (c1[1] - c0[1]) * u);
-    const b = Math.round(c0[2] + (c1[2] - c0[2]) * u);
+    const [r, g, b] = interpStops(PAE_STOPS, t);
     return `rgb(${r},${g},${b})`;
   }
 
   function asymColor(paeAB, paeBA) {
     const diff = paeAB - paeBA;
     const t = Math.max(-1, Math.min(1, diff / 4.5));
-    const mid = [180, 192, 205];
-    if (Math.abs(diff) < 0.45) return 'rgb(180,192,205)';
-    const target = t < 0 ? [0, 119, 107] : [193, 62, 21];
+    const mid = [194, 204, 216];
+    if (Math.abs(diff) < 0.45) return 'rgb(194,204,216)';
+    const target = t < 0 ? [15, 118, 110] : [194, 65, 12];
     const a = Math.min(1, Math.pow(Math.abs(t), 0.72));
     const r = Math.round(mid[0] + (target[0] - mid[0]) * a);
     const g = Math.round(mid[1] + (target[1] - mid[1]) * a);
@@ -559,14 +579,20 @@
     return `rgb(${r},${g},${b})`;
   }
 
-  function contactColor(d, k, lens) {
-    if (lens === 'consensus') return CONS_COLS[d.n_ranks[k]] || CONS_COLS[1];
+  function rgbWithAlpha(rgbStr, alpha) {
+    const m = /rgb\((\d+),\s*(\d+),\s*(\d+)\)/.exec(rgbStr);
+    if (!m) return rgbStr;
+    return `rgba(${m[1]},${m[2]},${m[3]},${alpha})`;
+  }
+
+  function contactColor(d, k, lens, maxModels = 5) {
+    if (lens === 'consensus') return consColor(d.n_ranks[k], maxModels);
     if (lens === 'asymmetry') return asymColor(d.pae_ij[k], d.pae_ji[k]);
     return paeColor(d.pae[k], d.paeCutoff || 12);
   }
 
-  function patchLensColor(p, lens, cutoff) {
-    if (lens === 'consensus') return CONS_COLS[p.maxRanks] || CONS_COLS[1];
+  function patchLensColor(p, lens, cutoff, maxModels = 5) {
+    if (lens === 'consensus') return consColor(p.maxRanks, maxModels);
     if (lens === 'asymmetry') return asymColor(p.meanPaeAB, p.meanPaeBA);
     return paeColor(p.meanPae, cutoff || 12);
   }
@@ -766,6 +792,8 @@
    */
   function mountPairCard(cardEl, opts = {}) {
     const d = opts.data;
+    const observedMaxRank = d.n_ranks && d.n_ranks.length ? Math.max(...Array.from(d.n_ranks)) : 1;
+    const maxModels = Math.max(observedMaxRank, Math.min(5, Math.max(1, (opts.meta && opts.meta.maxModels) || 5)));
     const meta = {
       geneA: (opts.meta && opts.meta.geneA) || 'Protein A',
       geneB: (opts.meta && opts.meta.geneB) || 'Protein B',
@@ -780,6 +808,7 @@
       bestIlis: (opts.meta && opts.meta.bestIlis) != null ? opts.meta.bestIlis : (d.meta ? d.meta.bestIlis : null),
       packBestIlis: d.meta && Number.isFinite(d.meta.bestIlis) ? d.meta.bestIlis : null,
       sourceLabel: (opts.meta && opts.meta.sourceLabel) || '',
+      maxModels,
     };
 
     const tipFn = typeof opts.showTip === 'function' ? opts.showTip : null;
@@ -806,7 +835,7 @@
       if (localTip) localTip.hidden = true;
     };
 
-    const helpText = 'Residue-to-residue contacts (Cβ ≤ 8 Å, PAE ≤ 12 Å) aggregated across 5 AlphaFold-Multimer models via HTTP 206 byte-range reads. Patches (P1, P2…) cluster contacts in 2D residue space (gap ≤ 12 aa). Asymmetry compares directional PAE A→B (B in A frame) vs B→A (A in B frame). Drag to zoom, or Shift+drag (or Brush 3D) to select a 2D region onto the 3D monomers.';
+    const helpText = `Residue-to-residue contacts (Cβ ≤ 8 Å, PAE ≤ 12 Å) aggregated across ${meta.maxModels} AlphaFold-Multimer models. Contact patches (P1, P2…) group neighboring interface contacts within 12 residues. Click any contact or patch to highlight it on the 3D structures above; drag on the matrix to zoom, or Shift+drag to select a region onto 3D.`;
     const qiHtml = typeof opts.tipQ === 'function'
       ? opts.tipQ(helpText)
       : `<button type="button" class="qi" aria-label="${escHtml(helpText)}" data-tip="${escHtml(helpText)}">?</button>`;
@@ -814,28 +843,26 @@
     const q = (sel) => cardEl.querySelector(sel);
     const qAll = (sel) => cardEl.querySelectorAll(sel);
 
+    const consBtnsHtml = Array.from({ length: meta.maxModels }, (_, idx) => {
+      const r = idx + 1;
+      const lbl = r === 1 ? 'All' : r === meta.maxModels ? `${r}/${meta.maxModels}` : `≥${r}/${meta.maxModels}`;
+      return `<button type="button" data-r="${r}"${r === 1 ? ' class="on"' : ''}>${lbl}</button>`;
+    }).join('');
+
     cardEl.innerHTML = `
       <div class="card-head l2d-head">
         <div class="l2d-head-l">
-          <h2>2D contacts${qiHtml} <span class="l2d-pair-pill"><span class="l2d-pa">${escHtml(meta.geneA)}</span> <span class="muted">×</span> <span class="l2d-pb">${escHtml(meta.geneB)}</span></span>${meta.sourceLabel ? ` <span class="l2d-src-tag" title="Source 2D contact pack">${escHtml(meta.sourceLabel)}</span>` : ''}</h2>
+          <h2>2D contacts${qiHtml} <span class="l2d-pair-pill"><span class="l2d-pa">${escHtml(meta.geneA)}</span> <span class="muted">×</span> <span class="l2d-pb">${escHtml(meta.geneB)}</span></span>${meta.sourceLabel ? ` <span class="l2d-src-tag" title="Source screen">${escHtml(meta.sourceLabel)}</span>` : ''}</h2>
           <div class="l2d-sub" data-l2d="sub"></div>
         </div>
         <div class="l2d-head-r" data-l2d="sel-badge" hidden></div>
       </div>
 
-      <div class="l2d-bar" role="toolbar" aria-label="2D contact filters and color lens">
+      <div class="l2d-bar" role="toolbar" aria-label="2D contact filters and color options">
         <div class="l2d-grp">
-          <span class="l2d-lbl">Consensus</span>
-          <div class="seg l2d-seg" data-l2d="cons" role="group" aria-label="Minimum model consensus">
-            <button type="button" data-r="1" class="on">All</button>
-            <button type="button" data-r="2">≥2/5</button>
-            <button type="button" data-r="3">≥3/5</button>
-            <button type="button" data-r="4">≥4/5</button>
-            <button type="button" data-r="5">5/5</button>
-          </div>
+          <span class="l2d-lbl">Models</span>
+          <div class="seg l2d-seg" data-l2d="cons" role="group" aria-label="Minimum model agreement">${consBtnsHtml}</div>
         </div>
-
-        <span class="l2d-sep" aria-hidden="true"></span>
 
         <div class="l2d-grp">
           <label class="l2d-pae-ctl">
@@ -845,24 +872,22 @@
           </label>
         </div>
 
-        <span class="l2d-sep" aria-hidden="true"></span>
-
         <div class="l2d-grp l2d-lens-row">
-          <span class="l2d-lbl">Lens</span>
-          <div class="seg l2d-seg" data-l2d="lens" role="group" aria-label="Color lens">
+          <span class="l2d-lbl">Color</span>
+          <div class="seg l2d-seg" data-l2d="lens" role="group" aria-label="Color contacts by">
             <button type="button" data-lens="pae" class="on">PAE</button>
-            <button type="button" data-lens="consensus">Consensus</button>
+            <button type="button" data-lens="consensus">Models</button>
             <button type="button" data-lens="asymmetry">Asymmetry</button>
           </div>
           <details class="dmenu l2d-exp" data-l2d="exp-menu">
-            <summary class="btn l2d-exp-btn">↓ Export ▾</summary>
+            <summary class="btn l2d-exp-btn" data-l2d="exp-btn">↓ Export ▾</summary>
             <div class="dm-pop dm-compact" role="menu">
               <button type="button" class="dm-item" data-exp="csv" role="menuitem"><span>CSV contacts</span><small data-l2d="exp-n">.csv</small></button>
               <button type="button" class="dm-item" data-exp="pb" role="menuitem"><span>ChimeraX pseudobonds</span><small>.pb</small></button>
               <button type="button" class="dm-item" data-exp="pb-patch" role="menuitem"><span>ChimeraX .pb (by patch)</span><small>.pb</small></button>
               <div class="dm-sep"></div>
-              <button type="button" class="dm-item" data-exp="svg" role="menuitem"><span>Vector figure</span><small>.svg</small></button>
-              <button type="button" class="dm-item" data-exp="png" role="menuitem"><span>Composite figure 2×</span><small>.png</small></button>
+              <button type="button" class="dm-item" data-exp="svg" role="menuitem"><span>Publication figure</span><small>.svg</small></button>
+              <button type="button" class="dm-item" data-exp="png" role="menuitem"><span>Publication figure 3×</span><small>.png</small></button>
               <div class="dm-sep"></div>
               <button type="button" class="dm-item" data-exp="cx-sel" role="menuitem"><span>Copy ChimeraX select</span><small>cmd</small></button>
               <button type="button" class="dm-item" data-exp="md" role="menuitem"><span>Copy Markdown summary</span><small>.md</small></button>
@@ -872,68 +897,67 @@
       </div>
 
       <div class="l2d-strip-wrap">
-        <div class="l2d-strip" data-l2d="strip" role="listbox" aria-label="Auto-detected contact patches"></div>
+        <div class="l2d-strip" data-l2d="strip" role="listbox" aria-label="Contact patches"></div>
       </div>
 
       <div class="l2d-wb">
         <div class="l2d-panel l2d-matrix-panel">
           <div class="l2d-phead">
             <span class="l2d-ptitle">
-              <span>2D Contact Matrix</span>
+              <span>2D Contact Map</span>
               <span class="num l2d-scope" data-l2d="mx-scope"></span>
             </span>
             <div class="l2d-pacts">
               <button type="button" class="btn sm l2d-subbtn" data-l2d="reset-zoom" hidden>Reset zoom</button>
-              <button type="button" class="btn sm l2d-subbtn" data-l2d="brush-btn" aria-pressed="false" title="Drag on the matrix to select a 2D region for 3D highlighting (or hold Shift + drag)">⌖ Brush 3D</button>
-              <div class="l2d-miniseg" data-l2d="mode" role="group" aria-label="Matrix axis mode">
+              <button type="button" class="btn sm l2d-subbtn on" data-l2d="labels-btn" aria-pressed="true" title="Toggle top-anchor residue labels on the contact map">Labels</button>
+              <button type="button" class="btn sm l2d-subbtn" data-l2d="brush-btn" aria-pressed="false" title="Drag on the map to highlight a region on the 3D structures (or Shift+drag)">Select 3D</button>
+              <div class="l2d-miniseg" data-l2d="mode" role="group" aria-label="Map axis range">
                 <button type="button" data-mode="auto" class="on">Auto-crop</button>
-                <button type="button" data-mode="compressed" title="Collapse empty residue gaps between distant patches">Compressed</button>
+                <button type="button" data-mode="compressed" title="Collapse empty residue gaps between distant patches">Compact</button>
                 <button type="button" data-mode="full">Full</button>
               </div>
             </div>
           </div>
           <div class="l2d-mx-stage" data-l2d="mx-stage">
-            <canvas data-l2d="mx-canvas" aria-label="Interactive 2D residue contact matrix"></canvas>
+            <canvas data-l2d="mx-canvas" aria-label="Interactive 2D residue contact map"></canvas>
             <div class="l2d-empty" data-l2d="mx-empty" hidden>
               <b>No contacts match current filters</b>
-              <span>Relax the consensus floor or PAE cutoff to inspect lower-confidence contacts.</span>
+              <span>Relax the model count or PAE cutoff to inspect lower-confidence contacts.</span>
               <button type="button" class="btn primary sm" data-l2d="reset-filters">Reset filters (All, ≤12 Å)</button>
             </div>
           </div>
           <div class="l2d-mx-foot">
             <div class="l2d-legend" data-l2d="legend"></div>
-            <span class="l2d-hint" data-l2d="hint">Drag zoom · Shift+drag brush 3D</span>
+            <span class="l2d-hint" data-l2d="hint">Click contact for 3D · Drag to zoom</span>
           </div>
         </div>
 
         <div class="l2d-panel l2d-bridge-panel">
           <div class="l2d-phead">
-            <span class="l2d-ptitle">Linear Contact Bridge</span>
-            <span class="l2d-bsub" data-l2d="bridge-sub">Colored by active lens · click ribbon</span>
+            <span class="l2d-ptitle">Domain Contact Map</span>
+            <span class="l2d-bsub" data-l2d="bridge-sub">Click a ribbon to focus</span>
           </div>
           <div class="l2d-bridge-stage" data-l2d="bridge-stage">
-            <svg data-l2d="bridge-svg" role="img" aria-label="Linear contact bridge linking Protein A and Protein B domains"></svg>
+            <svg data-l2d="bridge-svg" role="img" aria-label="Domain contact map linking Protein A and Protein B"></svg>
           </div>
         </div>
 
         <div class="l2d-panel l2d-anchors-panel">
           <div class="l2d-phead">
             <span class="l2d-ptitle">
-              <span>Top Anchors</span>
+              <span>Top Contacts</span>
               <span class="num l2d-scope" data-l2d="anc-cnt"></span>
             </span>
             <div class="l2d-pacts">
-              <div class="l2d-miniseg" data-l2d="asort" role="group" aria-label="Sort anchor contacts">
-                <button type="button" data-asort="score" class="on">Core</button>
+              <div class="l2d-miniseg" data-l2d="asort" role="group" aria-label="Sort contacts">
+                <button type="button" data-asort="score" class="on">Best PAE</button>
                 <button type="button" data-asort="asym">ΔPAE</button>
               </div>
-              <button type="button" class="btn sm l2d-subbtn" data-l2d="copy-cx" title="Copy ChimeraX residue selection command">Copy CX</button>
-              <button type="button" class="btn sm l2d-subbtn" data-l2d="sync-3d" title="Highlight active contacts on the 3D monomers">Sync 3D</button>
             </div>
           </div>
           <div class="l2d-anchors" data-l2d="anchors"></div>
           <div class="l2d-anc-foot">
-            <button type="button" class="more" data-l2d="toggle-tbl" aria-expanded="false">▸ View all 0 pairs table</button>
+            <button type="button" class="more" data-l2d="toggle-tbl" aria-expanded="false">▸ View all 0 contacts</button>
             <span class="num l2d-anc-note" data-l2d="anc-note"></span>
           </div>
         </div>
@@ -973,6 +997,7 @@
       maxPae: d.paeCutoff || 12,
       lens: 'pae',          // 'pae' | 'consensus' | 'asymmetry'
       mode: 'auto',         // 'auto' | 'compressed' | 'full'
+      showLabels: true,
       brushMode: false,
       anchorSort: 'score',  // 'score' | 'asym'
       showAllPatches: false,
@@ -1102,31 +1127,23 @@
 
     function renderSummary() {
       const nFilt = st.filtered.length;
-      const nCore5 = st.patches.filter((p) => p.maxRanks === 5).length;
-      let asym2 = 0;
-      for (let i = 0; i < nFilt; i++) {
-        const k = st.filtered[i];
-        if (Math.abs(d.pae_ij[k] - d.pae_ji[k]) >= 2) asym2++;
-      }
-      const reqInfo = d.meta && d.meta.bytesFetched
-        ? ` · ${d.meta.requests ? d.meta.requests.length : 1} Range read${(d.meta.requests && d.meta.requests.length === 1) ? '' : 's'} (${(d.meta.bytesFetched / 1024).toFixed(d.meta.bytesFetched >= 1024 ? 1 : 2)} KB)`
-        : '';
+      const M = meta.maxModels;
+      const nCoreMax = st.patches.filter((p) => p.maxRanks >= M).length;
 
       const sub = q('[data-l2d="sub"]');
       if (nFilt === 0) {
-        sub.innerHTML = `<b>0 / ${d.n}</b> contacts pass current filters (≥${st.minRanks}/5 models, PAE ≤ ${st.maxPae.toFixed(1)} Å)`;
+        sub.innerHTML = `<b>0 / ${d.n}</b> contacts pass current filters (≥${st.minRanks}/${M} models, PAE ≤ ${st.maxPae.toFixed(1)} Å)`;
       } else {
-        const coreTxt = nCore5 > 0
-          ? `<b>${nCore5}</b> at 5/5 core`
-          : `max <b>${Math.max(...st.patches.map((p) => p.maxRanks))}/5</b> models`;
-        const asymTxt = asym2 > 0 ? ` · <b>${asym2}</b> asymmetric (|ΔPAE| ≥ 2 Å)` : '';
-        sub.innerHTML = `<b>${nFilt}</b>${nFilt < d.n ? ` / ${d.n}` : ''} residue pairs · <b>${st.patches.length}</b> ${st.patches.length === 1 ? 'patch' : 'patches'} (${coreTxt})${asymTxt}<span class="muted">${escHtml(reqInfo)}</span>`;
+        const coreTxt = nCoreMax > 0
+          ? `<b>${nCoreMax}</b> at ${M}/${M} models`
+          : `up to <b>${Math.max(...st.patches.map((p) => p.maxRanks))}/${M}</b> models`;
+        sub.innerHTML = `<b>${nFilt}</b>${nFilt < d.n ? ` / ${d.n}` : ''} residue contacts · <b>${st.patches.length}</b> ${st.patches.length === 1 ? 'patch' : 'patches'} (${coreTxt})`;
       }
 
       const selBadge = q('[data-l2d="sel-badge"]');
       if (hasExplicitSelection()) {
         selBadge.hidden = false;
-        selBadge.innerHTML = `<span class="l2d-sel-pill"><b>3D sync:</b> ${escHtml(activeSelectionLabel())} <button type="button" class="l2d-sel-x" data-l2d="clear-sel" title="Clear 2D/3D selection">×</button></span>`;
+        selBadge.innerHTML = `<span class="l2d-sel-pill"><b>Selected:</b> ${escHtml(activeSelectionLabel())} <button type="button" class="l2d-sel-x" data-l2d="clear-sel" title="Clear 2D/3D selection">×</button></span>`;
         const xBtn = selBadge.querySelector('[data-l2d="clear-sel"]');
         if (xBtn) xBtn.onclick = () => clearSelectionState(true);
       } else {
@@ -1135,18 +1152,12 @@
 
       q('[data-l2d="exp-n"]').textContent = `${activeIndices().length} rows`;
 
-      // Update live-counted 5-tier Consensus pills (All, >=2/5, >=3/5, >=4/5, 5/5)
-      const counts = {
-        1: filter(d, { minRanks: 1, maxPae: st.maxPae }).length,
-        2: filter(d, { minRanks: 2, maxPae: st.maxPae }).length,
-        3: filter(d, { minRanks: 3, maxPae: st.maxPae }).length,
-        4: filter(d, { minRanks: 4, maxPae: st.maxPae }).length,
-        5: filter(d, { minRanks: 5, maxPae: st.maxPae }).length,
-      };
+      const counts = {};
+      for (let r = 1; r <= M; r++) counts[r] = filter(d, { minRanks: r, maxPae: st.maxPae }).length;
       qAll('[data-l2d="cons"] button').forEach((b) => {
         const r = +b.dataset.r;
-        const lbl = r === 1 ? 'All' : r === 5 ? '5/5' : `≥${r}/5`;
-        b.innerHTML = `${lbl} <span class="l2d-cnt">${counts[r]}</span>`;
+        const lbl = r === 1 ? 'All' : r === M ? `${r}/${M}` : `≥${r}/${M}`;
+        b.innerHTML = `${lbl} <span class="l2d-cnt">${counts[r] || 0}</span>`;
         b.classList.toggle('on', st.minRanks === r);
       });
     }
@@ -1157,11 +1168,11 @@
       strip.classList.toggle('expanded', st.showAllPatches);
 
       if (!patches.length) {
-        strip.innerHTML = `<div class="l2d-pchip all-chip" style="cursor:default;opacity:0.75"><div class="l2d-ptop"><span class="l2d-pid">0 patches</span></div><div class="l2d-pspan">Adjust Consensus or PAE cutoff</div></div>`;
+        strip.innerHTML = `<span class="muted" style="font-size:12px">0 patches under current filter</span>`;
         return;
       }
 
-      const cap = patches.length > PATCH_CAP ? 4 : PATCH_CAP;
+      const cap = patches.length > 6 ? 5 : patches.length;
       const visCount = st.showAllPatches ? patches.length : Math.min(patches.length, cap);
       const vis = patches.slice(0, visCount);
       if (!st.showAllPatches && st.selectedPatchId) {
@@ -1172,49 +1183,49 @@
       const allOn = !st.selectedPatchId && !st.brushedIndices;
       const parts = [`
         <button type="button" class="l2d-pchip all-chip${allOn ? ' on' : ''}" data-pid="" role="option" aria-selected="${allOn}">
-          <div class="l2d-ptop"><span class="l2d-pid">All patches</span></div>
-          <div class="l2d-pspan"><span class="num">${st.filtered.length}p · ${patches.length}P</span></div>
+          <span class="l2d-pid">All</span><span class="l2d-pmeta">${st.filtered.length}</span>
         </button>
       `];
 
       for (const p of vis) {
         const on = st.selectedPatchId === p.id;
-        const col = patchLensColor(p, st.lens, d.paeCutoff);
+        const col = patchLensColor(p, st.lens, d.paeCutoff, meta.maxModels);
         const domA = patchDomainTag(meta.domainsA, d.res_i, p.indices, meta.lenA);
         const domB = patchDomainTag(meta.domainsB, d.res_j, p.indices, meta.lenB);
-        const cCls = p.maxRanks === 5 ? 'c5' : p.maxRanks === 4 ? 'c4' : p.maxRanks === 3 ? 'c3' : 'c12';
-        const cTxt = p.maxRanks === 5 ? '5/5' : `≤${p.maxRanks}/5`;
         parts.push(`
           <button type="button" class="l2d-pchip${on ? ' on' : ''}" data-pid="${escHtml(p.id)}" role="option" aria-selected="${on}"
-                  title="${escHtml(`${p.id}: ${meta.geneA} ${p.spanA[0]}–${p.spanA[1]} (${domA}) ↔ ${meta.geneB} ${p.spanB[0]}–${p.spanB[1]} (${domB}) · ${p.nContacts} pairs · mean PAE ${p.meanPae.toFixed(1)} Å`)}">
-            <div class="l2d-ptop">
-              <span class="l2d-pdot" style="background:${col}"></span>
-              <span class="l2d-pid">${escHtml(p.id)}</span>
-              <span class="l2d-pcons ${cCls}">${cTxt}</span>
-              <span class="l2d-pmeta">${p.meanPae.toFixed(1)}Å · ${p.nContacts}p</span>
-            </div>
-            <div class="l2d-pspan">
-              <span class="l2d-sa">${p.spanA[0]}–${p.spanA[1]}</span><span class="l2d-sd">${escHtml(domA)}</span>
-              <span class="muted">↔</span>
-              <span class="l2d-sb">${p.spanB[0]}–${p.spanB[1]}</span><span class="l2d-sd">${escHtml(domB)}</span>
-            </div>
+                  title="${escHtml(`${p.id}: ${meta.geneA} ${p.spanA[0]}–${p.spanA[1]} (${domA}) ↔ ${meta.geneB} ${p.spanB[0]}–${p.spanB[1]} (${domB}) · ${p.nContacts} contacts · mean PAE ${p.meanPae.toFixed(1)} Å · up to ${p.maxRanks}/${meta.maxModels} models`)}">
+            <span class="l2d-pdot" style="background:${col}"></span>
+            <span class="l2d-pid">${escHtml(p.id)}</span>
+            <span class="l2d-pmeta">${p.nContacts} · ${p.meanPae.toFixed(1)}Å</span>
           </button>
         `);
       }
 
-      if (patches.length > PATCH_CAP) {
+      if (patches.length > cap) {
         parts.push(`
           <button type="button" class="l2d-pmore" data-l2d="pmore" aria-expanded="${st.showAllPatches}">
-            ${st.showAllPatches ? 'Top 4 ▴' : `+${patches.length - cap} more ▾`}
+            ${st.showAllPatches ? 'Fewer ▴' : `+${patches.length - cap} more ▾`}
           </button>
         `);
       }
 
       strip.innerHTML = parts.join('');
       strip.querySelectorAll('.l2d-pchip[data-pid]').forEach((btn) => {
-        btn.onclick = () => selectPatch(btn.dataset.pid || null);
-        btn.onmouseenter = () => { st.hoveredPatchId = btn.dataset.pid || null; renderMatrix(); renderBridge(); };
-        btn.onmouseleave = () => { if (st.hoveredPatchId) { st.hoveredPatchId = null; renderMatrix(); renderBridge(); } };
+        const pid = btn.dataset.pid || null;
+        const pObj = pid ? patches.find((x) => x.id === pid) : null;
+        btn.onclick = () => selectPatch(pid);
+        btn.onmouseenter = (ev) => {
+          st.hoveredPatchId = pid;
+          renderMatrix();
+          renderBridge();
+          if (pObj) showTip(formatPatchTooltip(pObj), ev.clientX, ev.clientY);
+        };
+        btn.onmousemove = (ev) => { if (pObj) showTip(formatPatchTooltip(pObj), ev.clientX, ev.clientY); };
+        btn.onmouseleave = () => {
+          hideTip();
+          if (st.hoveredPatchId) { st.hoveredPatchId = null; renderMatrix(); renderBridge(); }
+        };
       });
       const mb = strip.querySelector('[data-l2d="pmore"]');
       if (mb) mb.onclick = () => { st.showAllPatches = !st.showAllPatches; renderPatchStrip(); };
@@ -1251,54 +1262,283 @@
 
     function renderLegend() {
       const el = q('[data-l2d="legend"]');
+      const M = meta.maxModels;
+      const sizeLeg = `
+        <span class="l2d-leg-sep">·</span>
+        <span class="l2d-leg-k">Size</span>
+        <span class="l2d-szleg" title="Circle size reflects how many of the ${M} models agree on the contact">
+          <i class="s1"></i><span class="num">1/${M}</span>
+          <i class="s2"></i><span class="num">${M}/${M}</span>
+        </span>
+      `;
       if (st.lens === 'pae') {
         el.innerHTML = `
-          <span class="l2d-leg-k">PAE (sym):</span>
+          <span class="l2d-leg-k">PAE</span>
           <span class="num">0 Å</span>
-          <span class="l2d-ramp" style="background:linear-gradient(90deg,#004D44 0%,#00776B 25%,#2B82A4 52%,#CE8F26 78%,#DFA375 100%)"></span>
+          <span class="l2d-ramp" style="background:linear-gradient(90deg,#0B2545 0%,#154E7A 24%,#2A7FB0 50%,#66A9D1 76%,#B0D3E8 100%)"></span>
           <span class="num">${st.maxPae.toFixed(0)} Å</span>
-          <span class="muted">· pLDDT on axes</span>
+          ${sizeLeg}
         `;
       } else if (st.lens === 'consensus') {
         const hist = [0, 0, 0, 0, 0, 0];
         for (let i = 0; i < st.filtered.length; i++) hist[d.n_ranks[st.filtered[i]]]++;
-        el.innerHTML = `<span class="l2d-leg-k">Models:</span><span class="l2d-swatches">${[5, 4, 3, 2, 1].map((r) => `<span class="l2d-sw"><i style="background:${CONS_COLS[r]}"></i>${r}/5 (${hist[r]})</span>`).join('')}</span>`;
+        const tiers = Array.from({ length: M }, (_, i) => M - i);
+        el.innerHTML = `<span class="l2d-leg-k">Models</span><span class="l2d-swatches">${tiers.map((r) => {
+          const sz = Math.round(5 + 5 * (r / Math.max(1, M)));
+          return `<span class="l2d-sw"><i style="background:${consColor(r, M)};width:${sz}px;height:${sz}px;border-radius:50%"></i>${r}/${M} (${hist[r]})</span>`;
+        }).join('')}</span>`;
       } else {
         el.innerHTML = `
-          <span class="l2d-leg-k" title="PAE(A→B) minus PAE(B→A)">ΔPAE:</span>
+          <span class="l2d-leg-k" title="PAE(A→B) minus PAE(B→A)">ΔPAE</span>
           <span class="l2d-pa">${escHtml(meta.geneA)} tighter</span>
-          <span class="l2d-ramp" style="width:76px;background:linear-gradient(90deg,#00776B 0%,#B4C0CD 50%,#C13E15 100%)"></span>
+          <span class="l2d-ramp" style="width:76px;background:linear-gradient(90deg,#0F766E 0%,#C2CCD8 50%,#C2410C 100%)"></span>
           <span class="l2d-pb">${escHtml(meta.geneB)} tighter</span>
+          ${sizeLeg}
         `;
       }
       const bSub = q('[data-l2d="bridge-sub"]');
       if (bSub) {
         bSub.textContent = st.lens === 'pae' ? 'PAE-colored ribbons · click patch'
-          : st.lens === 'consensus' ? 'Consensus-colored · click patch'
+          : st.lens === 'consensus' ? 'Model-consensus ribbons · click patch'
           : 'Directionality ΔPAE · click patch';
       }
     }
 
     function drawBreakMarkX(ctx, cx, y) {
       ctx.save();
-      ctx.strokeStyle = '#627085';
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = '#64748B';
+      ctx.lineWidth = 1.15;
       ctx.beginPath();
-      ctx.moveTo(cx - 4, y + 4); ctx.lineTo(cx, y - 4);
-      ctx.moveTo(cx, y + 4); ctx.lineTo(cx + 4, y - 4);
+      ctx.moveTo(cx - 3.5, y + 3.5); ctx.lineTo(cx, y - 3.5);
+      ctx.moveTo(cx, y + 3.5); ctx.lineTo(cx + 3.5, y - 3.5);
       ctx.stroke();
       ctx.restore();
     }
 
     function drawBreakMarkY(ctx, x, cy) {
       ctx.save();
-      ctx.strokeStyle = '#627085';
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = '#64748B';
+      ctx.lineWidth = 1.15;
       ctx.beginPath();
-      ctx.moveTo(x - 4, cy + 4); ctx.lineTo(x + 4, cy);
-      ctx.moveTo(x - 4, cy); ctx.lineTo(x + 4, cy - 4);
+      ctx.moveTo(x - 3.5, cy + 3.5); ctx.lineTo(x + 3.5, cy);
+      ctx.moveTo(x - 3.5, cy); ctx.lineTo(x + 3.5, cy - 3.5);
       ctx.stroke();
       ctx.restore();
+    }
+
+    // Shared publication-grade JointGrid geometry (used by both live Canvas and vector SVG export)
+    function computeMatrixScene(W, H) {
+      const compact = W < 420;
+      const padL = compact ? 52 : 60;
+      const padT = compact ? 42 : 48;
+      const padR = compact ? 42 : 48;
+      const padB = compact ? 38 : 42;
+      const plotW = Math.max(80, W - padL - padR);
+      const plotH = Math.max(80, H - padT - padB);
+      const M = Math.max(1, meta.maxModels);
+
+      const nFilt = st.filtered.length;
+      const basis = nFilt ? st.filtered : Array.from({ length: d.n }, (_, k) => k);
+      const actA = [], actB = [];
+      for (let i = 0; i < basis.length; i++) { actA.push(d.res_i[basis[i]]); actB.push(d.res_j[basis[i]]); }
+
+      const mapX = buildAxisMap(meta.lenA, actA, st.mode, st.zoomBox ? [st.zoomBox.x0, st.zoomBox.x1] : null, plotW);
+      const mapY = buildAxisMap(meta.lenB, actB, st.mode, st.zoomBox ? [st.zoomBox.y0, st.zoomBox.y1] : null, plotH);
+      const xOf = (r) => { const p = mapX.resToPx(r); return p == null ? null : padL + p; };
+      const yOf = (r) => { const p = mapY.resToPx(r); return p == null ? null : padT + p; };
+
+      // Collision-filtered axis ticks
+      const ticksX = [], ticksY = [];
+      for (const seg of mapX.segments) {
+        for (const r of ticksForSegment(seg, compact ? 46 : 56)) {
+          const x = padL + mapX.resToPx(r);
+          if (!ticksX.length || Math.abs(x - ticksX[ticksX.length - 1].x) >= (compact ? 34 : 40)) ticksX.push({ r, x });
+        }
+      }
+      for (const seg of mapY.segments) {
+        for (const r of ticksForSegment(seg, compact ? 30 : 36)) {
+          const y = padT + mapY.resToPx(r);
+          if (!ticksY.length || Math.abs(y - ticksY[ticksY.length - 1].y) >= (compact ? 22 : 26)) ticksY.push({ r, y });
+        }
+      }
+
+      // Per-residue marginal contact-hotspot counts (top = Protein A, right = Protein B)
+      const degA = new Map(), degB = new Map();
+      const degActA = new Map(), degActB = new Map();
+      const activePid = st.selectedPatchId || st.hoveredPatchId;
+      const brushSet = st.brushedIndices ? new Set(st.brushedIndices) : null;
+      const hasSubset = !!(brushSet || activePid);
+      let maxDegA = 1, maxDegB = 1;
+      for (let i = 0; i < st.filtered.length; i++) {
+        const k = st.filtered[i], rA = d.res_i[k], rB = d.res_j[k];
+        const ca = (degA.get(rA) || 0) + 1; degA.set(rA, ca); if (ca > maxDegA) maxDegA = ca;
+        const cb = (degB.get(rB) || 0) + 1; degB.set(rB, cb); if (cb > maxDegB) maxDegB = cb;
+        if (hasSubset) {
+          const p = st.patchByContact.get(k);
+          const inSub = brushSet ? brushSet.has(k) : (p && p.id === activePid);
+          if (inSub) {
+            degActA.set(rA, (degActA.get(rA) || 0) + 1);
+            degActB.set(rB, (degActB.get(rB) || 0) + 1);
+          }
+        }
+      }
+
+      // Precision circular disc sizing (encodes model reproducibility cleanly across densities)
+      const pxStep = Math.sqrt(Math.max(0.2, mapX.avgPxPerRes) * Math.max(0.2, mapY.avgPxPerRes));
+      const maxR = Math.max(4.0, Math.min(6.8, 2.7 + pxStep * 0.58));
+      const radiusOf = (k) => maxR * (0.48 + 0.52 * (d.n_ranks[k] / M));
+
+      // Draw order: weaker/smaller first, strongest M/M & lowest-PAE core discs on top
+      const drawOrder = Array.from(st.filtered);
+      drawOrder.sort((k1, k2) => (
+        st.lens === 'asymmetry'
+          ? Math.abs(d.pae_ij[k1] - d.pae_ji[k1]) - Math.abs(d.pae_ij[k2] - d.pae_ji[k2])
+          : (d.n_ranks[k1] - d.n_ranks[k2]) || (d.pae[k2] - d.pae[k1])
+      ));
+
+      const pts = [];
+      const ptByK = new Map();
+      for (let i = 0; i < drawOrder.length; i++) {
+        const k = drawOrder[i];
+        const cx = xOf(d.res_i[k]), cy = yOf(d.res_j[k]);
+        if (cx == null || cy == null) continue;
+        const p = st.patchByContact.get(k);
+        const dimmed = brushSet ? !brushSet.has(k) : (activePid && (!p || p.id !== activePid));
+        const r = radiusOf(k);
+        const col = contactColor(d, k, st.lens, M);
+        const lightOutline = (st.lens === 'pae' && d.pae[k] > 8.2) || (st.lens === 'consensus' && d.n_ranks[k] === 1);
+        const pt = { k, cx, cy, r, col, dimmed, lightOutline };
+        pts.push(pt);
+        ptByK.set(k, pt);
+      }
+
+      // Soft organic patch envelopes (top major patches >=4 contacts, max 4 at rest; always show selected/hovered)
+      const labeledRects = [];
+      const envelopes = [];
+      const toFrame = st.selectedPatchId
+        ? st.patches.filter((p) => p.id === st.selectedPatchId)
+        : st.patches.filter((p, idx) => (idx < 4 && p.nContacts >= 4) || p.id === st.hoveredPatchId);
+
+      for (const p of toFrame) {
+        let minPx = Infinity, maxPx = -Infinity, minPy = Infinity, maxPy = -Infinity;
+        for (let i = 0; i < p.indices.length; i++) {
+          const k = p.indices[i], px = xOf(d.res_i[k]), py = yOf(d.res_j[k]);
+          if (px == null || py == null) continue;
+          if (px < minPx) minPx = px; if (px > maxPx) maxPx = px;
+          if (py < minPy) minPy = py; if (py > maxPy) maxPy = py;
+        }
+        if (!Number.isFinite(minPx)) continue;
+        const col = patchLensColor(p, st.lens, d.paeCutoff, M);
+        const padEnv = maxR + 6;
+        const bx0 = Math.max(padL + 2, minPx - padEnv);
+        const bx1 = Math.min(padL + plotW - 2, maxPx + padEnv);
+        const by0 = Math.max(padT + 2, minPy - padEnv);
+        const by1 = Math.min(padT + plotH - 2, maxPy + padEnv);
+        const isEmph = st.selectedPatchId === p.id || st.hoveredPatchId === p.id;
+
+        const tagW = 22, tagH = 14;
+        const clampX = (x) => Math.max(padL + 4, Math.min(padL + plotW - tagW - 4, x));
+        const clampY = (y) => Math.max(padT + 4, Math.min(padT + plotH - tagH - 4, y));
+        const cands = [
+          { x: clampX(bx0), y: by0 - tagH - 3, ok: by0 - tagH - 3 >= padT + 3 },
+          { x: bx0 - tagW - 4, y: clampY(by0), ok: bx0 - tagW - 4 >= padL + 3 },
+          { x: clampX(bx0), y: by1 + 3, ok: by1 + 3 + tagH <= padT + plotH - 3 },
+          { x: bx1 + 4, y: clampY(by0), ok: bx1 + 4 + tagW <= padL + plotW - 3 },
+        ];
+        const hitPrev = (c) => labeledRects.some((r) => !(c.x + tagW + 3 < r.x || c.x > r.x + r.w + 3 || c.y + tagH + 3 < r.y || c.y > r.y + r.h + 3));
+        const tag = cands.find((c) => c.ok && !hitPrev(c)) || (isEmph ? { x: clampX(bx0), y: clampY(by0 - tagH - 3) } : null);
+        if (tag) labeledRects.push({ x: tag.x, y: tag.y, w: tagW, h: tagH });
+        envelopes.push({ p, col, bx0, by0, bw: Math.max(16, bx1 - bx0), bh: Math.max(16, by1 - by0), isEmph, tag, tagW, tagH });
+      }
+
+      // Smart non-overlapping color-coded top-anchor callouts (when Labels toggle is active)
+      const callouts = [];
+      if (st.showLabels && pts.length) {
+        const pool = Array.from(activeIndices()).filter((k) => ptByK.has(k));
+        const majorPids = new Set(st.patches.slice(0, 4).filter((p) => p.nContacts >= 3).map((p) => p.id));
+        const rankKey = (k) => {
+          const p = st.patchByContact.get(k);
+          const inMajor = (!st.selectedPatchId && p && majorPids.has(p.id)) ? 1 : 0;
+          return { inMajor, ranks: d.n_ranks[k], pae: d.pae[k] };
+        };
+        pool.sort((x, y) => {
+          const rx = rankKey(x), ry = rankKey(y);
+          return (ry.inMajor - rx.inMajor) || (ry.ranks - rx.ranks) || (rx.pae - ry.pae);
+        });
+        const maxCallouts = compact ? 3 : 4;
+        const picked = [];
+        const usedPids = new Set();
+        const singlePatch = !!st.selectedPatchId;
+        for (const k of pool) {
+          if (picked.length >= maxCallouts) break;
+          const pt = ptByK.get(k);
+          const p = st.patchByContact.get(k);
+          if (!singlePatch && p && usedPids.has(p.id)) continue;
+          if (!singlePatch && majorPids.size >= 2 && (!p || !majorPids.has(p.id))) continue;
+          if (picked.some((o) => Math.hypot(o.cx - pt.cx, o.cy - pt.cy) < (singlePatch ? 32 : 44))) continue;
+          picked.push(pt);
+          if (p) usedPids.add(p.id);
+        }
+        const activePts = pts.filter((pt) => !pt.dimmed);
+        const placedBoxes = [...labeledRects];
+        for (const pt of picked) {
+          const rA = d.res_i[pt.k], rB = d.res_j[pt.k];
+          const aaA = meta.seqA ? meta.seqA[rA - 1] || '' : '';
+          const aaB = meta.seqB ? meta.seqB[rB - 1] || '' : '';
+          const lblA = `${aaA}${rA}`, lblB = `${aaB}${rB}`;
+          const tw = Math.round((lblA.length + lblB.length + 1) * 6.35 + 12);
+          const th = 16;
+          const offsets = [
+            [16, -22], [18, -8], [16, 10],
+            [-tw - 16, -22], [-tw - 18, -8], [-tw - 16, 10],
+            [-tw / 2, -28], [-tw / 2, 14],
+            [24, -28], [-tw - 24, -28], [24, 18], [-tw - 24, 18],
+          ];
+          let best = null;
+          for (const [dx, dy] of offsets) {
+            const x = Math.round(pt.cx + dx), y = Math.round(pt.cy + dy);
+            if (x < padL + 5 || x + tw > padL + plotW - 5 || y < padT + 5 || y + th > padT + plotH - 5) continue;
+            if (placedBoxes.some((b) => !(x + tw + 4 < b.x || x > b.x + b.w + 4 || y + th + 4 < b.y || y > b.y + b.h + 4))) continue;
+            let dotHits = 0;
+            for (let i = 0; i < activePts.length; i++) {
+              const o = activePts[i];
+              if (o.cx + o.r + 4.5 > x && o.cx - o.r - 4.5 < x + tw && o.cy + o.r + 4.5 > y && o.cy - o.r - 4.5 < y + th) {
+                dotHits++;
+                if (dotHits > 0) break;
+              }
+            }
+            if (dotHits === 0) { best = { x, y }; break; }
+          }
+          if (!best) continue;
+          placedBoxes.push({ x: best.x, y: best.y, w: tw, h: th });
+          // Leader line endpoints from disc perimeter to nearest pill edge
+          const nearX = Math.max(best.x, Math.min(best.x + tw, pt.cx));
+          const nearY = Math.max(best.y, Math.min(best.y + th, pt.cy));
+          const vx = nearX - pt.cx, vy = nearY - pt.cy, dist = Math.hypot(vx, vy) || 1;
+          const sx = pt.cx + (vx / dist) * (pt.r + 1.8);
+          const sy = pt.cy + (vy / dist) * (pt.r + 1.8);
+          callouts.push({ k: pt.k, cx: pt.cx, cy: pt.cy, r: pt.r, x: best.x, y: best.y, w: tw, h: th, sx, sy, ex: nearX, ey: nearY, lblA, lblB });
+        }
+      }
+
+      // Marginal track geometry (exact Top/Right symmetry)
+      const domAY = compact ? 5 : 6;
+      const domAH = compact ? 12 : 14;
+      const histAY0 = padT - 3;
+      const histAMaxH = Math.max(12, histAY0 - (domAY + domAH + 4));
+
+      const histBX0 = padL + plotW + 3;
+      const domBW = compact ? 12 : 14;
+      const domBX = padL + plotW + padR - domBW - (compact ? 5 : 6);
+      const histBMaxW = Math.max(12, (domBX - 4) - histBX0);
+
+      return {
+        W, H, compact, padL, padT, padR, padB, plotW, plotH, M,
+        mapX, mapY, xOf, yOf, ticksX, ticksY,
+        degA, degB, degActA, degActB, hasSubset, maxDegA, maxDegB,
+        maxR, pts, ptByK, envelopes, callouts,
+        domAY, domAH, histAY0, histAMaxH, histBX0, histBMaxW, domBX, domBW,
+      };
     }
 
     function renderMatrix() {
@@ -1312,8 +1552,8 @@
       q('[data-l2d="reset-zoom"]').hidden = !st.zoomBox;
 
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const W = Math.max(240, Math.floor(stage.clientWidth));
-      const H = Math.max(240, Math.floor(stage.clientHeight));
+      const W = Math.max(260, Math.floor(stage.clientWidth));
+      const H = Math.max(260, Math.floor(stage.clientHeight));
       if (canvas.width !== W * dpr || canvas.height !== H * dpr) {
         canvas.width = W * dpr;
         canvas.height = H * dpr;
@@ -1322,92 +1562,61 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, W, H);
 
-      const compact = W < 400;
-      const padL = compact ? 62 : 68;
-      const padT = compact ? 36 : 40;
-      const padR = 14;
-      const padB = 32;
-      const plotW = Math.max(80, W - padL - padR);
-      const plotH = Math.max(80, H - padT - padB);
-
-      const basis = nFilt ? st.filtered : Array.from({ length: d.n }, (_, k) => k);
-      const actA = [], actB = [];
-      for (let i = 0; i < basis.length; i++) { actA.push(d.res_i[basis[i]]); actB.push(d.res_j[basis[i]]); }
-
-      const mapX = buildAxisMap(meta.lenA, actA, st.mode, st.zoomBox ? [st.zoomBox.x0, st.zoomBox.x1] : null, plotW);
-      const mapY = buildAxisMap(meta.lenB, actB, st.mode, st.zoomBox ? [st.zoomBox.y0, st.zoomBox.y1] : null, plotH);
+      const S = computeMatrixScene(W, H);
+      const { padL, padT, padR, padB, plotW, plotH, mapX, mapY, xOf, yOf, compact } = S;
 
       const scopeEl = q('[data-l2d="mx-scope"]');
       if (st.zoomBox) {
-        scopeEl.textContent = `${st.selectedPatchId ? st.selectedPatchId + ' · ' : ''}A:${st.zoomBox.x0}–${st.zoomBox.x1} × B:${st.zoomBox.y0}–${st.zoomBox.y1}`;
+        scopeEl.textContent = `${st.selectedPatchId ? st.selectedPatchId + ' · ' : ''}${meta.geneA}:${st.zoomBox.x0}–${st.zoomBox.x1} × ${meta.geneB}:${st.zoomBox.y0}–${st.zoomBox.y1}`;
       } else if (st.mode === 'compressed' && (mapX.isBroken || mapY.isBroken)) {
-        scopeEl.textContent = `Compressed · ${mapX.segments.length}×${mapY.segments.length} blocks`;
+        scopeEl.textContent = `Compact · ${mapX.segments.length}×${mapY.segments.length} blocks`;
       } else {
         const sx0 = mapX.segments[0].start, sx1 = mapX.segments[mapX.segments.length - 1].end;
         const sy0 = mapY.segments[0].start, sy1 = mapY.segments[mapY.segments.length - 1].end;
-        scopeEl.textContent = `A:${sx0}–${sx1} × B:${sy0}–${sy1}`;
+        scopeEl.textContent = `${sx0}–${sx1} × ${sy0}–${sy1} aa`;
       }
-
-      const xOf = (r) => { const p = mapX.resToPx(r); return p == null ? null : padL + p; };
-      const yOf = (r) => { const p = mapY.resToPx(r); return p == null ? null : padT + p; };
 
       st.layout = { W, H, padL, padT, padR, padB, plotW, plotH, mapX, mapY, xOf, yOf, domHitsA: [], domHitsB: [] };
 
-      // Plot background
-      ctx.fillStyle = '#FAFCFE';
+      // Crisp pure white plot canvas
+      ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(padL, padT, plotW, plotH);
 
-      // Broken-axis gray gutters inside plot
-      ctx.fillStyle = '#EDF1F6';
+      // Broken-axis gutters
+      ctx.fillStyle = '#F3F6FA';
       for (const g of mapX.gutters) ctx.fillRect(padL + g.px0, padT, g.px1 - g.px0, plotH);
       for (const g of mapY.gutters) ctx.fillRect(padL, padT + g.px0, plotW, g.px1 - g.px0);
 
-      // Segment gridlines & tick collection (collision-filtered)
-      const ticksX = [], ticksY = [];
-      ctx.strokeStyle = '#EDF1F5';
-      ctx.lineWidth = 1;
+      // Whisper-soft gridlines aligned to major ticks
+      ctx.strokeStyle = '#F1F5F9';
+      ctx.lineWidth = 0.85;
       ctx.beginPath();
-      for (const seg of mapX.segments) {
-        for (const r of ticksForSegment(seg, compact ? 42 : 52)) {
-          const x = padL + mapX.resToPx(r);
-          if (!ticksX.length || Math.abs(x - ticksX[ticksX.length - 1].x) >= (compact ? 30 : 36)) {
-            ticksX.push({ r, x });
-            ctx.moveTo(Math.round(x) + 0.5, padT); ctx.lineTo(Math.round(x) + 0.5, padT + plotH);
-          }
-        }
-      }
-      for (const seg of mapY.segments) {
-        for (const r of ticksForSegment(seg, compact ? 28 : 34)) {
-          const y = padT + mapY.resToPx(r);
-          if (!ticksY.length || Math.abs(y - ticksY[ticksY.length - 1].y) >= (compact ? 20 : 24)) {
-            ticksY.push({ r, y });
-            ctx.moveTo(padL, Math.round(y) + 0.5); ctx.lineTo(padL + plotW, Math.round(y) + 0.5);
-          }
-        }
-      }
+      for (const tk of S.ticksX) { ctx.moveTo(Math.round(tk.x) + 0.5, padT); ctx.lineTo(Math.round(tk.x) + 0.5, padT + plotH); }
+      for (const tk of S.ticksY) { ctx.moveTo(padL, Math.round(tk.y) + 0.5); ctx.lineTo(padL + plotW, Math.round(tk.y) + 0.5); }
       ctx.stroke();
 
-      // Pfam domain tracks & pLDDT strips (aligned per compressed/contiguous segment)
-      const domTrackY = padT - 20, domTrackH = 11;
-      const domTrackW = compact ? 10 : 11, domTrackX = padL - (compact ? 18 : 20);
-
+      // TOP MARGIN: Protein A Pfam domain track (Teal) + Marginal contact-hotspot histogram
       for (const seg of mapX.segments) {
-        ctx.fillStyle = '#EEF2F6';
-        ctx.fillRect(padL + seg.px0, domTrackY, seg.pxLen, domTrackH);
+        roundRect(ctx, padL + seg.px0, S.domAY, seg.pxLen, S.domAH, 3.5);
+        ctx.fillStyle = '#F1F5F9';
+        ctx.fill();
+        ctx.strokeStyle = '#E2E8F0';
+        ctx.lineWidth = 0.7;
+        ctx.stroke();
         for (const dm of meta.domainsA) {
           const lo = Math.max(dm.start, seg.start), hi = Math.min(dm.end, seg.end);
           if (lo > hi) continue;
           const sx = padL + mapX.resEdgeToPx(lo, false), ex = padL + mapX.resEdgeToPx(hi, true);
-          const bw = Math.max(2, ex - sx);
-          ctx.fillStyle = '#CBE7E3';
-          ctx.fillRect(sx, domTrackY, bw, domTrackH);
-          ctx.strokeStyle = '#00776B';
-          ctx.lineWidth = 0.7;
-          ctx.strokeRect(sx + 0.35, domTrackY + 0.35, Math.max(1, bw - 0.7), domTrackH - 0.7);
-          st.layout.domHitsA.push({ x: sx, y: domTrackY, w: bw, h: domTrackH, dm });
+          const bw = Math.max(3, ex - sx);
+          roundRect(ctx, sx, S.domAY, bw, S.domAH, 3);
+          ctx.fillStyle = '#D6F0EC';
+          ctx.fill();
+          ctx.strokeStyle = '#0F766E';
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+          st.layout.domHitsA.push({ x: sx, y: S.domAY, w: bw, h: S.domAH, dm });
         }
       }
-      // Grouped Pfam labels on top track with crisp pill halos for repeats
       ctx.font = '600 9.5px "IBM Plex Sans", system-ui, sans-serif';
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'center';
@@ -1419,34 +1628,77 @@
           const bw = ex - sx;
           const lbl = g.count > 1 && lo === g.start && hi === g.end ? `${g.short} ×${g.count}` : g.short;
           const tw = ctx.measureText(lbl).width;
-          if (bw >= tw + 6) {
+          if (bw >= tw + 8) {
             const cx = (sx + ex) / 2;
             if (g.count > 1) {
-              ctx.fillStyle = '#E0F2F1';
-              ctx.fillRect(cx - tw / 2 - 3, domTrackY + 1, tw + 6, domTrackH - 2);
+              ctx.fillStyle = '#E6F7F5';
+              roundRect(ctx, cx - tw / 2 - 3, S.domAY + 1.5, tw + 6, S.domAH - 3, 2);
+              ctx.fill();
             }
-            ctx.fillStyle = '#004D40';
-            ctx.fillText(lbl, cx, domTrackY + domTrackH / 2 + 0.5);
+            ctx.fillStyle = '#0A4D46';
+            ctx.fillText(lbl, cx, S.domAY + S.domAH / 2 + 0.5);
           }
         }
       }
 
+      // Top marginal contact-hotspot bars (Teal, growing upward from plot top spine)
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      for (const seg of mapX.segments) { ctx.moveTo(padL + seg.px0, S.histAY0 + 0.5); ctx.lineTo(padL + seg.px1, S.histAY0 + 0.5); }
+      ctx.stroke();
+      const barWA = Math.max(2.2, Math.min(7.5, mapX.avgPxPerRes * 0.76));
+      for (const [r, cnt] of S.degA) {
+        const px = xOf(r);
+        if (px == null) continue;
+        const bh = Math.max(2.5, (cnt / S.maxDegA) * S.histAMaxH);
+        const inSub = !S.hasSubset || S.degActA.has(r);
+        ctx.fillStyle = inSub ? 'rgba(15, 118, 110, 0.74)' : 'rgba(15, 118, 110, 0.16)';
+        roundRect(ctx, px - barWA / 2, S.histAY0 - bh, barWA, bh, Math.min(1.5, barWA / 2));
+        ctx.fill();
+      }
+
+      // RIGHT MARGIN: Marginal contact-hotspot histogram (Coral) + Protein B Pfam domain track
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = 0.75;
+      ctx.beginPath();
+      for (const seg of mapY.segments) { ctx.moveTo(S.histBX0 - 0.5, padT + seg.px0); ctx.lineTo(S.histBX0 - 0.5, padT + seg.px1); }
+      ctx.stroke();
+      const barHB = Math.max(2.2, Math.min(7.5, mapY.avgPxPerRes * 0.76));
+      for (const [r, cnt] of S.degB) {
+        const py = yOf(r);
+        if (py == null) continue;
+        const bw = Math.max(2.5, (cnt / S.maxDegB) * S.histBMaxW);
+        const inSub = !S.hasSubset || S.degActB.has(r);
+        ctx.fillStyle = inSub ? 'rgba(194, 65, 12, 0.72)' : 'rgba(194, 65, 12, 0.16)';
+        roundRect(ctx, S.histBX0, py - barHB / 2, bw, barHB, Math.min(1.5, barHB / 2));
+        ctx.fill();
+      }
+
       for (const seg of mapY.segments) {
-        ctx.fillStyle = '#EEF2F6';
-        ctx.fillRect(domTrackX, padT + seg.px0, domTrackW, seg.pxLen);
+        roundRect(ctx, S.domBX, padT + seg.px0, S.domBW, seg.pxLen, 3.5);
+        ctx.fillStyle = '#F1F5F9';
+        ctx.fill();
+        ctx.strokeStyle = '#E2E8F0';
+        ctx.lineWidth = 0.7;
+        ctx.stroke();
         for (const dm of meta.domainsB) {
           const lo = Math.max(dm.start, seg.start), hi = Math.min(dm.end, seg.end);
           if (lo > hi) continue;
           const sy = padT + mapY.resEdgeToPx(lo, false), ey = padT + mapY.resEdgeToPx(hi, true);
-          const bh = Math.max(2, ey - sy);
-          ctx.fillStyle = '#F7CFC4';
-          ctx.fillRect(domTrackX, sy, domTrackW, bh);
-          ctx.strokeStyle = '#C13E15';
-          ctx.lineWidth = 0.7;
-          ctx.strokeRect(domTrackX + 0.35, sy + 0.35, domTrackW - 0.7, Math.max(1, bh - 0.7));
-          st.layout.domHitsB.push({ x: domTrackX, y: sy, w: domTrackW, h: bh, dm });
+          const bh = Math.max(3, ey - sy);
+          roundRect(ctx, S.domBX, sy, S.domBW, bh, 3);
+          ctx.fillStyle = '#FBE3DA';
+          ctx.fill();
+          ctx.strokeStyle = '#C2410C';
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+          st.layout.domHitsB.push({ x: S.domBX, y: sy, w: S.domBW, h: bh, dm });
         }
       }
+      ctx.font = '600 9.5px "IBM Plex Sans", system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center';
       for (const seg of mapY.segments) {
         for (const g of groupDomainBlocks(meta.domainsB)) {
           const lo = Math.max(g.start, seg.start), hi = Math.min(g.end, seg.end);
@@ -1455,136 +1707,117 @@
           const bh = ey - sy;
           const lbl = g.count > 1 && lo === g.start && hi === g.end ? `${g.short} ×${g.count}` : g.short;
           const tw = ctx.measureText(lbl).width;
-          if (bh >= tw + 6) {
+          if (bh >= tw + 8) {
             const cy = (sy + ey) / 2;
-            if (g.count > 1) {
-              ctx.fillStyle = '#FBE9E7';
-              ctx.fillRect(domTrackX + 1, cy - tw / 2 - 3, domTrackW - 2, tw + 6);
-            }
             ctx.save();
-            ctx.translate(domTrackX + domTrackW / 2 + 0.5, cy);
-            ctx.rotate(-Math.PI / 2);
-            ctx.fillStyle = '#7D2915';
+            ctx.translate(S.domBX + S.domBW / 2 + 0.5, cy);
+            ctx.rotate(Math.PI / 2);
+            if (g.count > 1) {
+              ctx.fillStyle = '#FEF2EE';
+              roundRect(ctx, -tw / 2 - 3, -(S.domBW - 3) / 2, tw + 6, S.domBW - 3, 2);
+              ctx.fill();
+            }
+            ctx.fillStyle = '#8C2D11';
             ctx.fillText(lbl, 0, 0);
             ctx.restore();
           }
         }
       }
 
-      // Per-residue mean pLDDT margin strips
-      const plddtA = new Map(), plddtB = new Map();
-      for (let i = 0; i < st.filtered.length; i++) {
-        const k = st.filtered[i];
-        plddtA.set(d.res_i[k], d.plddt_i[k]);
-        plddtB.set(d.res_j[k], d.plddt_j[k]);
-      }
-      ctx.fillStyle = '#F2F5F8';
-      for (const seg of mapX.segments) ctx.fillRect(padL + seg.px0, padT - 7, seg.pxLen, 5);
-      for (const seg of mapY.segments) ctx.fillRect(padL - 8, padT + seg.px0, 5, seg.pxLen);
-      for (const [r, val] of plddtA) {
-        const px = xOf(r);
-        if (px == null) continue;
-        ctx.fillStyle = plddtColor(val);
-        const w = Math.max(2, Math.min(10, mapX.avgPxPerRes));
-        ctx.fillRect(px - w / 2, padT - 7, w, 5);
-      }
-      for (const [r, val] of plddtB) {
-        const py = yOf(r);
-        if (py == null) continue;
-        ctx.fillStyle = plddtColor(val);
-        const h = Math.max(2, Math.min(10, mapY.avgPxPerRes));
-        ctx.fillRect(padL - 8, py - h / 2, 5, h);
-      }
-
-      // Clip interior for contacts, patch boxes, crosshairs, brush
+      // Clip interior for soft patch envelopes, precision discs, callouts, crosshairs, brush
       ctx.save();
       ctx.beginPath();
       ctx.rect(padL, padT, plotW, plotH);
       ctx.clip();
 
-      const drawOrder = Array.from(st.filtered);
-      drawOrder.sort((k1, k2) => (
-        st.lens === 'asymmetry'
-          ? Math.abs(d.pae_ij[k1] - d.pae_ji[k1]) - Math.abs(d.pae_ij[k2] - d.pae_ji[k2])
-          : (d.n_ranks[k1] - d.n_ranks[k2]) || (d.pae[k2] - d.pae[k1])
-      ));
+      // 1. Soft organic patch envelopes (under discs — clean translucent wash + hairline solid contour)
+      for (const env of S.envelopes) {
+        ctx.save();
+        roundRect(ctx, env.bx0, env.by0, env.bw, env.bh, 10);
+        ctx.fillStyle = rgbWithAlpha(env.col, env.isEmph ? 0.11 : 0.05);
+        ctx.fill();
+        ctx.strokeStyle = rgbWithAlpha(env.col, env.isEmph ? 0.72 : 0.22);
+        ctx.lineWidth = env.isEmph ? 1.35 : 0.9;
+        ctx.stroke();
+        ctx.restore();
+      }
 
-      const cellW = Math.max(5.0, Math.min(20, mapX.avgPxPerRes * 0.92));
-      const cellH = Math.max(5.0, Math.min(20, mapY.avgPxPerRes * 0.92));
-      const activePid = st.selectedPatchId || st.hoveredPatchId;
-      const brushSet = st.brushedIndices ? new Set(st.brushedIndices) : null;
-
-      for (let i = 0; i < drawOrder.length; i++) {
-        const k = drawOrder[i];
-        const cx = xOf(d.res_i[k]), cy = yOf(d.res_j[k]);
-        if (cx == null || cy == null) continue;
-        const p = st.patchByContact.get(k);
-        const dimmed = brushSet ? !brushSet.has(k) : (activePid && (!p || p.id !== activePid));
-        ctx.globalAlpha = dimmed ? 0.14 : 0.95;
-        ctx.fillStyle = contactColor(d, k, st.lens);
-        const rx = cx - cellW / 2, ry = cy - cellH / 2;
-        if (cellW >= 7 && cellH >= 7) { roundRect(ctx, rx, ry, cellW, cellH, 1.5); ctx.fill(); }
-        else ctx.fillRect(rx, ry, cellW, cellH);
+      // 2. Precision circular contact discs (PAE color × Model reproducibility radius)
+      for (let i = 0; i < S.pts.length; i++) {
+        const pt = S.pts[i];
+        ctx.globalAlpha = pt.dimmed ? 0.14 : 0.96;
+        ctx.beginPath();
+        ctx.arc(pt.cx, pt.cy, pt.r, 0, Math.PI * 2);
+        ctx.fillStyle = pt.col;
+        ctx.fill();
+        if (!pt.dimmed) {
+          ctx.strokeStyle = 'rgba(255,255,255,0.88)';
+          ctx.lineWidth = pt.r >= 4.4 ? 1.0 : 0.75;
+          ctx.stroke();
+          if (pt.lightOutline) {
+            ctx.beginPath();
+            ctx.arc(pt.cx, pt.cy, pt.r, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(11,37,69,0.22)';
+            ctx.lineWidth = 0.55;
+            ctx.stroke();
+          }
+        }
       }
       ctx.globalAlpha = 1;
 
-      // Subtle patch bounding boxes + collision-free P# labels
-      const labeledRects = [];
-      const toFrame = st.selectedPatchId
-        ? st.patches.filter((p) => p.id === st.selectedPatchId)
-        : st.patches.slice(0, Math.min(st.patches.length, 8));
-
-      for (const p of toFrame) {
-        let minPx = Infinity, maxPx = -Infinity, minPy = Infinity, maxPy = -Infinity;
-        for (let i = 0; i < p.indices.length; i++) {
-          const k = p.indices[i], px = xOf(d.res_i[k]), py = yOf(d.res_j[k]);
-          if (px == null || py == null) continue;
-          if (px < minPx) minPx = px; if (px > maxPx) maxPx = px;
-          if (py < minPy) minPy = py; if (py > maxPy) maxPy = py;
-        }
-        if (!Number.isFinite(minPx)) continue;
-        const col = patchLensColor(p, st.lens, d.paeCutoff);
-        const bx0 = minPx - cellW / 2 - 4, bx1 = maxPx + cellW / 2 + 4;
-        const by0 = minPy - cellH / 2 - 4, by1 = maxPy + cellH / 2 + 4;
-        const isEmph = st.selectedPatchId === p.id || st.hoveredPatchId === p.id;
-
-        ctx.save();
-        ctx.strokeStyle = col;
-        ctx.globalAlpha = isEmph ? 0.95 : 0.58;
-        ctx.lineWidth = isEmph ? 1.8 : 1.15;
-        if (!isEmph) ctx.setLineDash([4, 3]);
-        roundRect(ctx, bx0, by0, Math.max(12, bx1 - bx0), Math.max(12, by1 - by0), 4);
+      // 3. Sleek rounded patch pill tags (P1..P4)
+      for (const env of S.envelopes) {
+        if (!env.tag) continue;
+        const { tag, tagW, tagH, isEmph, col, p } = env;
+        roundRect(ctx, tag.x, tag.y, tagW, tagH, 7);
+        ctx.fillStyle = isEmph ? col : 'rgba(255,255,255,0.92)';
+        ctx.fill();
+        ctx.strokeStyle = isEmph ? col : 'rgba(148,163,184,0.52)';
+        ctx.lineWidth = 0.8;
         ctx.stroke();
-        ctx.restore();
-
-        const tagW = 24, tagH = 14;
-        const clampX = (x) => Math.max(padL + 3, Math.min(padL + plotW - tagW - 3, x));
-        const clampY = (y) => Math.max(padT + 3, Math.min(padT + plotH - tagH - 3, y));
-        const cands = [
-          { x: clampX(bx0), y: by0 - tagH - 2, ok: by0 - tagH - 2 >= padT + 2 },
-          { x: bx0 - tagW - 3, y: clampY(by0), ok: bx0 - tagW - 3 >= padL + 2 },
-          { x: clampX(bx0), y: by1 + 2, ok: by1 + 2 + tagH <= padT + plotH - 2 },
-          { x: bx1 + 3, y: clampY(by0), ok: bx1 + 3 + tagW <= padL + plotW - 2 },
-        ];
-        const hitPrev = (c) => labeledRects.some((r) => !(c.x + tagW + 2 < r.x || c.x > r.x + r.w + 2 || c.y + tagH + 2 < r.y || c.y > r.y + r.h + 2));
-        const chosen = cands.find((c) => c.ok && !hitPrev(c)) || (isEmph ? { x: clampX(bx0), y: clampY(by0 - tagH - 2) } : null);
-        if (chosen) {
-          labeledRects.push({ x: chosen.x, y: chosen.y, w: tagW, h: tagH });
-          ctx.fillStyle = isEmph ? col : 'rgba(255,255,255,0.94)';
-          roundRect(ctx, chosen.x, chosen.y, tagW, tagH, 3);
-          ctx.fill();
-          ctx.strokeStyle = col;
-          ctx.lineWidth = 1;
-          ctx.stroke();
-          ctx.font = '700 9.5px "IBM Plex Mono", monospace';
-          ctx.fillStyle = isEmph ? '#fff' : '#17263A';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(p.id, chosen.x + tagW / 2, chosen.y + tagH / 2 + 0.5);
-        }
+        ctx.font = '700 8.8px "IBM Plex Sans", system-ui, sans-serif';
+        ctx.fillStyle = isEmph ? '#fff' : '#334155';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(p.id, tag.x + tagW / 2, tag.y + tagH / 2 + 0.5);
       }
 
-      // Hover / Pinned crosshairs
+      // 4. Non-overlapping color-coded top-anchor residue callouts (Labels toggle)
+      for (const c of S.callouts) {
+        if (st.hoveredContact === c.k) continue;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(100,116,139,0.68)';
+        ctx.lineWidth = 0.85;
+        ctx.beginPath();
+        ctx.moveTo(c.sx, c.sy);
+        ctx.lineTo(c.ex, c.ey);
+        ctx.stroke();
+
+        roundRect(ctx, c.x, c.y, c.w, c.h, 4);
+        ctx.fillStyle = 'rgba(255,255,255,0.94)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(148,163,184,0.52)';
+        ctx.lineWidth = 0.75;
+        ctx.stroke();
+
+        ctx.font = '600 9.5px "IBM Plex Sans", system-ui, sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'left';
+        const wA = ctx.measureText(c.lblA).width;
+        const wDash = ctx.measureText('–').width;
+        const wB = ctx.measureText(c.lblB).width;
+        const tx = c.x + (c.w - (wA + wDash + wB)) / 2;
+        const ty = c.y + c.h / 2 + 0.5;
+        ctx.fillStyle = '#0F766E';
+        ctx.fillText(c.lblA, tx, ty);
+        ctx.fillStyle = '#94A3B8';
+        ctx.fillText('–', tx + wA, ty);
+        ctx.fillStyle = '#C2410C';
+        ctx.fillText(c.lblB, tx + wA + wDash, ty);
+        ctx.restore();
+      }
+
+      // 5. Hover / Pinned crosshairs & crisp selection ring
       let hairX = null, hairY = null, hairRA = null, hairRB = null;
       const focusK = st.hoveredContact != null ? st.hoveredContact : st.pinnedContact;
       if (focusK != null) {
@@ -1597,8 +1830,8 @@
 
       if (hairX != null && hairY != null) {
         ctx.save();
-        ctx.strokeStyle = 'rgba(23, 38, 58, 0.34)';
-        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.28)';
+        ctx.lineWidth = 0.9;
         ctx.setLineDash([3, 3]);
         ctx.beginPath();
         ctx.moveTo(Math.round(hairX) + 0.5, padT); ctx.lineTo(Math.round(hairX) + 0.5, padT + plotH);
@@ -1606,20 +1839,31 @@
         ctx.stroke();
         ctx.setLineDash([]);
         if (focusK != null) {
-          ctx.strokeStyle = '#17263A';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(hairX - cellW / 2 - 2, hairY - cellH / 2 - 2, cellW + 4, cellH + 4);
+          const fpt = S.ptByK.get(focusK);
+          const rr = (fpt ? fpt.r : S.maxR) + 3.0;
+          ctx.beginPath();
+          ctx.arc(hairX, hairY, rr + 1.2, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+          ctx.lineWidth = 2.6;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(hairX, hairY, rr, 0, Math.PI * 2);
+          ctx.strokeStyle = '#0B2545';
+          ctx.lineWidth = 1.9;
+          ctx.stroke();
         }
         ctx.restore();
       }
       if (st.pinnedContact != null && st.pinnedContact !== st.hoveredContact) {
         const px = xOf(d.res_i[st.pinnedContact]), py = yOf(d.res_j[st.pinnedContact]);
         if (px != null && py != null) {
+          const ppt = S.ptByK.get(st.pinnedContact);
+          const rr = (ppt ? ppt.r : S.maxR) + 3.2;
           ctx.save();
-          ctx.strokeStyle = '#1A5276';
-          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = '#154E7A';
+          ctx.lineWidth = 2.0;
           ctx.beginPath();
-          ctx.arc(px, py, Math.max(cellW, cellH) * 0.72 + 3, 0, Math.PI * 2);
+          ctx.arc(px, py, rr, 0, Math.PI * 2);
           ctx.stroke();
           ctx.restore();
         }
@@ -1630,20 +1874,20 @@
         const rx = Math.min(st.drag.x0, st.drag.x1), ry = Math.min(st.drag.y0, st.drag.y1);
         const rw = Math.abs(st.drag.x1 - st.drag.x0), rh = Math.abs(st.drag.y1 - st.drag.y0);
         const isBrush = st.drag.kind === 'brush';
-        ctx.fillStyle = isBrush ? 'rgba(0, 119, 107, 0.14)' : 'rgba(26, 82, 118, 0.12)';
+        ctx.fillStyle = isBrush ? 'rgba(15, 118, 110, 0.14)' : 'rgba(21, 78, 122, 0.11)';
         ctx.fillRect(rx, ry, rw, rh);
-        ctx.strokeStyle = isBrush ? '#00776B' : '#1A5276';
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = isBrush ? '#0F766E' : '#154E7A';
+        ctx.lineWidth = 1.4;
         ctx.setLineDash(isBrush ? [] : [4, 2]);
         ctx.strokeRect(rx, ry, rw, rh);
         ctx.setLineDash([]);
         if (isBrush && rw > 12 && rh > 12) {
-          const tag = `${st.drag.count} pairs → 3D`;
-          ctx.font = '600 10.5px "IBM Plex Mono", monospace';
+          const tag = `${st.drag.count} contacts → 3D`;
+          ctx.font = '600 10px "IBM Plex Mono", monospace';
           const tw = ctx.measureText(tag).width + 10;
           const tx = Math.min(padL + plotW - tw - 4, rx + 4);
           const ty = Math.max(padT + 4, ry - 20);
-          ctx.fillStyle = '#00776B';
+          ctx.fillStyle = '#0F766E';
           roundRect(ctx, tx, ty, tw, 17, 4);
           ctx.fill();
           ctx.fillStyle = '#fff';
@@ -1654,41 +1898,55 @@
       }
       ctx.restore();
 
-      // Plot frame
-      ctx.strokeStyle = '#CFD8E2';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(padL + 0.5, padT + 0.5, plotW - 1, plotH - 1);
+      // Publication Spines: delicate top/right hairlines + crisp dark-slate Left & Bottom L-axis
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(padL, padT + 0.5); ctx.lineTo(padL + plotW, padT + 0.5);
+      ctx.moveTo(padL + plotW - 0.5, padT); ctx.lineTo(padL + plotW - 0.5, padT + plotH);
+      ctx.stroke();
 
-      // Broken-axis '//' marks on X and Y axes
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 1.15;
+      ctx.beginPath();
+      ctx.moveTo(padL + 0.5, padT);
+      ctx.lineTo(padL + 0.5, padT + plotH - 0.5);
+      ctx.lineTo(padL + plotW, padT + plotH - 0.5);
+      ctx.stroke();
+
+      // Broken-axis '//' marks on X and Y spines
       for (const g of mapX.gutters) drawBreakMarkX(ctx, padL + (g.px0 + g.px1) / 2, padT + plotH);
       for (const g of mapY.gutters) drawBreakMarkY(ctx, padL, padT + (g.px0 + g.px1) / 2);
 
-      // Numeric axis ticks
-      ctx.font = compact ? '500 9.5px "IBM Plex Mono", monospace' : '500 10.5px "IBM Plex Mono", monospace';
-      ctx.fillStyle = '#526072';
+      // Outward numeric axis ticks flush against Bottom & Left spines
+      ctx.font = compact ? '500 9.5px "IBM Plex Mono", monospace' : '500 10px "IBM Plex Mono", monospace';
+      ctx.fillStyle = '#475569';
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 1;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      for (const tk of ticksX) {
-        ctx.beginPath(); ctx.moveTo(tk.x, padT + plotH); ctx.lineTo(tk.x, padT + plotH + 4); ctx.strokeStyle = '#9BA9B8'; ctx.stroke();
-        ctx.fillText(String(tk.r), tk.x, padT + plotH + 5);
+      for (const tk of S.ticksX) {
+        const tx = Math.round(tk.x) + 0.5;
+        ctx.beginPath(); ctx.moveTo(tx, padT + plotH); ctx.lineTo(tx, padT + plotH + 4); ctx.stroke();
+        ctx.fillText(String(tk.r), tx, padT + plotH + 6);
       }
 
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
-      const tickAnchorX = domTrackX - 2;
-      for (const tk of ticksY) {
-        ctx.beginPath(); ctx.moveTo(tickAnchorX, tk.y); ctx.lineTo(tickAnchorX - 3, tk.y); ctx.strokeStyle = '#9BA9B8'; ctx.stroke();
-        ctx.fillText(String(tk.r), tickAnchorX - 5, tk.y);
+      for (const tk of S.ticksY) {
+        const ty = Math.round(tk.y) + 0.5;
+        ctx.beginPath(); ctx.moveTo(padL, ty); ctx.lineTo(padL - 4, ty); ctx.stroke();
+        ctx.fillText(String(tk.r), padL - 7, ty);
       }
 
-      // Axis-pinned hairline residue badges (from Cand A)
+      // Axis-pinned coordinate badges on Bottom & Left spines during hover/pin
       if (hairX != null && hairRA != null && hairX >= padL && hairX <= padL + plotW) {
         const lbl = String(hairRA);
-        ctx.font = '600 10px "IBM Plex Mono", monospace';
+        ctx.font = '600 9.5px "IBM Plex Mono", monospace';
         const bw = Math.max(22, ctx.measureText(lbl).width + 8), bh = 15;
         const bx = Math.max(padL, Math.min(padL + plotW - bw, hairX - bw / 2));
-        ctx.fillStyle = '#17263A';
-        roundRect(ctx, bx, padT + plotH + 3, bw, bh, 3);
+        ctx.fillStyle = '#0B2545';
+        roundRect(ctx, bx, padT + plotH + 3, bw, bh, 3.5);
         ctx.fill();
         ctx.fillStyle = '#fff';
         ctx.textAlign = 'center';
@@ -1697,12 +1955,12 @@
       }
       if (hairY != null && hairRB != null && hairY >= padT && hairY <= padT + plotH) {
         const lbl = String(hairRB);
-        ctx.font = '600 10px "IBM Plex Mono", monospace';
+        ctx.font = '600 9.5px "IBM Plex Mono", monospace';
         const bw = Math.max(22, ctx.measureText(lbl).width + 8), bh = 15;
-        const bx = Math.max(16, tickAnchorX - bw - 2);
+        const bx = Math.max(18, padL - bw - 5);
         const by = Math.max(padT, Math.min(padT + plotH - bh, hairY - bh / 2));
-        ctx.fillStyle = '#17263A';
-        roundRect(ctx, bx, by, bw, bh, 3);
+        ctx.fillStyle = '#0B2545';
+        roundRect(ctx, bx, by, bw, bh, 3.5);
         ctx.fill();
         ctx.fillStyle = '#fff';
         ctx.textAlign = 'center';
@@ -1710,26 +1968,42 @@
         ctx.fillText(lbl, bx + bw / 2, by + bh / 2 + 0.5);
       }
 
-      // Protein A top title + Protein B rotated left title
-      ctx.font = '700 11.5px "IBM Plex Sans", system-ui, sans-serif';
-      ctx.fillStyle = '#00776B';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(`${meta.geneA} (A · ${meta.lenA} aa)`, padL, 4);
-
-      ctx.font = '500 10.5px "IBM Plex Sans", system-ui, sans-serif';
-      ctx.fillStyle = '#627085';
-      ctx.textAlign = 'right';
-      ctx.fillText('Pfam + pLDDT', padL + plotW, 5);
-
-      ctx.font = compact ? '700 10px "IBM Plex Sans", system-ui, sans-serif' : '700 11px "IBM Plex Sans", system-ui, sans-serif';
-      ctx.fillStyle = '#C13E15';
-      ctx.save();
-      ctx.translate(compact ? 8 : 10, padT + plotH / 2);
-      ctx.rotate(-Math.PI / 2);
-      ctx.textAlign = 'center';
+      // Centered publication axis titles (Bottom = Protein A Teal, Left = Protein B Coral)
+      const aMain = `${meta.geneA} residue`;
+      const aSub = ` (${meta.lenA} aa)`;
+      ctx.font = '700 11px "IBM Plex Sans", system-ui, sans-serif';
+      const wAM = ctx.measureText(aMain).width;
+      ctx.font = '500 10px "IBM Plex Sans", system-ui, sans-serif';
+      const wAS = ctx.measureText(aSub).width;
+      const aX0 = padL + plotW / 2 - (wAM + wAS) / 2;
+      const aY = H - 10;
       ctx.textBaseline = 'middle';
-      ctx.fillText(`${meta.geneB} (B · ${meta.lenB} aa)`, 0, 0);
+      ctx.textAlign = 'left';
+      ctx.font = '700 11px "IBM Plex Sans", system-ui, sans-serif';
+      ctx.fillStyle = '#0F766E';
+      ctx.fillText(aMain, aX0, aY);
+      ctx.font = '500 10px "IBM Plex Sans", system-ui, sans-serif';
+      ctx.fillStyle = '#64748B';
+      ctx.fillText(aSub, aX0 + wAM, aY);
+
+      const bMain = `${meta.geneB} residue`;
+      const bSub = ` (${meta.lenB} aa)`;
+      ctx.font = '700 11px "IBM Plex Sans", system-ui, sans-serif';
+      const wBM = ctx.measureText(bMain).width;
+      ctx.font = '500 10px "IBM Plex Sans", system-ui, sans-serif';
+      const wBS = ctx.measureText(bSub).width;
+      ctx.save();
+      ctx.translate(compact ? 11 : 13, padT + plotH / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      const bX0 = -(wBM + wBS) / 2;
+      ctx.font = '700 11px "IBM Plex Sans", system-ui, sans-serif';
+      ctx.fillStyle = '#C2410C';
+      ctx.fillText(bMain, bX0, 0);
+      ctx.font = '500 10px "IBM Plex Sans", system-ui, sans-serif';
+      ctx.fillStyle = '#64748B';
+      ctx.fillText(bSub, bX0 + wBM, 0);
       ctx.restore();
     }
 
@@ -1752,11 +2026,11 @@
       const ym = (yRibTop + yRibBot) / 2;
 
       const els = [];
-      els.push(`<text x="${padL}" y="13" font-family="IBM Plex Sans, sans-serif" font-size="11" font-weight="700" fill="#00776B">${escHtml(meta.geneA)} <tspan font-weight="500" fill="#627085" font-family="IBM Plex Mono, monospace" font-size="10">1–${meta.lenA} aa</tspan></text>`);
-      els.push(`<text x="${padL}" y="${H - 4}" font-family="IBM Plex Sans, sans-serif" font-size="11" font-weight="700" fill="#C13E15">${escHtml(meta.geneB)} <tspan font-weight="500" fill="#627085" font-family="IBM Plex Mono, monospace" font-size="10">1–${meta.lenB} aa</tspan></text>`);
+      els.push(`<text x="${padL}" y="13" font-family="IBM Plex Sans, sans-serif" font-size="11" font-weight="700" fill="#0F766E">${escHtml(meta.geneA)} <tspan font-weight="500" fill="#64748B" font-family="IBM Plex Mono, monospace" font-size="9.5">1–${meta.lenA} aa</tspan></text>`);
+      els.push(`<text x="${padL}" y="${H - 4}" font-family="IBM Plex Sans, sans-serif" font-size="11" font-weight="700" fill="#C2410C">${escHtml(meta.geneB)} <tspan font-weight="500" fill="#64748B" font-family="IBM Plex Mono, monospace" font-size="9.5">1–${meta.lenB} aa</tspan></text>`);
 
       const activePid = st.selectedPatchId || st.hoveredPatchId;
-      // Draw lower-confidence patches first so strong 5/5 / low-PAE cores sit cleanly on top
+      // Draw lower-confidence patches first so strong M/M / low-PAE cores sit cleanly on top
       const ordered = [...st.patches].sort((p, q) => (p.maxRanks - q.maxRanks) || (q.meanPae - p.meanPae));
       for (const p of ordered) {
         let a0 = xA(p.spanA[0]), a1 = xA(p.spanA[1]);
@@ -1766,42 +2040,28 @@
 
         const isEmph = activePid === p.id;
         const isDim = activePid && activePid !== p.id;
-        const col = patchLensColor(p, st.lens, d.paeCutoff);
+        const col = patchLensColor(p, st.lens, d.paeCutoff, meta.maxModels);
         const confFactor = st.lens === 'asymmetry'
           ? Math.min(1, 0.35 + Math.abs(p.meanPaeAB - p.meanPaeBA) / 4.5)
-          : Math.max(0.15, p.meanClis) * (0.45 + 0.11 * p.maxRanks);
+          : Math.max(0.15, p.meanClis) * (0.45 + 0.55 * (p.maxRanks / Math.max(1, meta.maxModels)));
         const baseOp = Math.min(0.46, 0.14 + 0.32 * confFactor);
         const op = isEmph ? 0.68 : isDim ? 0.06 : baseOp;
-        const sOp = isEmph ? 0.95 : isDim ? 0.12 : Math.min(0.72, 0.25 + 0.45 * confFactor);
+        const sOp = isEmph ? 0.92 : isDim ? 0.12 : Math.min(0.72, 0.24 + 0.44 * confFactor);
         const pathD = `M ${a0.toFixed(1)} ${yRibTop} L ${a1.toFixed(1)} ${yRibTop} C ${a1.toFixed(1)} ${ym.toFixed(1)}, ${b1.toFixed(1)} ${ym.toFixed(1)}, ${b1.toFixed(1)} ${yRibBot} L ${b0.toFixed(1)} ${yRibBot} C ${b0.toFixed(1)} ${ym.toFixed(1)}, ${a0.toFixed(1)} ${ym.toFixed(1)}, ${a0.toFixed(1)} ${yRibTop} Z`;
-        els.push(`<path class="l2d-ribbon" data-pid="${escHtml(p.id)}" d="${pathD}" fill="${col}" fill-opacity="${op.toFixed(2)}" stroke="${col}" stroke-opacity="${sOp.toFixed(2)}" stroke-width="${isEmph ? 1.4 : 0.75}"/>`);
+        els.push(`<path class="l2d-ribbon" data-pid="${escHtml(p.id)}" d="${pathD}" fill="${col}" fill-opacity="${op.toFixed(2)}" stroke="${col}" stroke-opacity="${sOp.toFixed(2)}" stroke-width="${isEmph ? 1.4 : 0.7}"/>`);
       }
 
-      // Subtle high-confidence individual contact threads (capped at 75 so zero spaghetti)
+      // Clean smooth ribbons only at rest (no tangled hairlines); individual contact arc appears on hover/pin below
       const act = Array.from(activeIndices());
-      let threads = act;
-      if (threads.length > 75) {
-        threads = threads.slice().sort((x, y) => (d.n_ranks[y] - d.n_ranks[x]) || (d.pae[x] - d.pae[y])).slice(0, 75);
-      }
-      threads.sort((x, y) => (d.pae[y] - d.pae[x]));
-      for (const k of threads) {
-        const p = st.patchByContact.get(k);
-        if (activePid && (!p || p.id !== activePid)) continue;
-        const xa = xA(d.res_i[k]), xb = xB(d.res_j[k]);
-        const col = contactColor(d, k, st.lens);
-        const op = Math.min(0.75, 0.2 + 0.48 * d.clis[k] * (0.4 + 0.12 * d.n_ranks[k]));
-        const sw = 0.55 + 0.65 * (d.n_ranks[k] / 5);
-        els.push(`<path d="M ${xa.toFixed(1)} ${yRibTop} C ${xa.toFixed(1)} ${ym.toFixed(1)}, ${xb.toFixed(1)} ${ym.toFixed(1)}, ${xb.toFixed(1)} ${yRibBot}" fill="none" stroke="${col}" stroke-opacity="${op.toFixed(2)}" stroke-width="${sw.toFixed(2)}" pointer-events="none"/>`);
-      }
 
       // Backbone bars A & B
-      els.push(`<rect x="${padL}" y="${yA}" width="${barW}" height="${barH}" rx="4" fill="#EEF2F6" stroke="#D2DCE6" stroke-width="0.8"/>`);
-      els.push(`<rect x="${padL}" y="${yB}" width="${barW}" height="${barH}" rx="4" fill="#EEF2F6" stroke="#D2DCE6" stroke-width="0.8"/>`);
+      els.push(`<rect x="${padL}" y="${yA}" width="${barW}" height="${barH}" rx="4" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.75"/>`);
+      els.push(`<rect x="${padL}" y="${yB}" width="${barW}" height="${barH}" rx="4" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="0.75"/>`);
 
       // Pfam domain blocks + repeat halos
       for (const dm of meta.domainsA) {
         const sx = xA(dm.start), ex = xA(dm.end);
-        els.push(`<rect x="${sx.toFixed(1)}" y="${yA}" width="${Math.max(2.5, ex - sx).toFixed(1)}" height="${barH}" rx="2.5" fill="#BFE2DD" stroke="#00776B" stroke-width="0.65"><title>${escHtml(dm.name)} ${dm.start}–${dm.end}</title></rect>`);
+        els.push(`<rect x="${sx.toFixed(1)}" y="${yA}" width="${Math.max(2.5, ex - sx).toFixed(1)}" height="${barH}" rx="3" fill="#D6F0EC" stroke="#0F766E" stroke-width="0.75"><title>${escHtml(dm.name)} ${dm.start}–${dm.end}</title></rect>`);
       }
       for (const g of groupDomainBlocks(meta.domainsA)) {
         const sx = xA(g.start), ex = xA(g.end), bw = ex - sx;
@@ -1809,14 +2069,14 @@
         const pw = lbl.length * 5.2 + 6;
         if (bw >= pw) {
           const cx = (sx + ex) / 2;
-          if (g.count > 1) els.push(`<rect x="${(cx - pw / 2).toFixed(1)}" y="${yA + 1.5}" width="${pw.toFixed(1)}" height="${barH - 3}" rx="2" fill="#E0F2F1" pointer-events="none"/>`);
-          els.push(`<text x="${cx.toFixed(1)}" y="${yA + 9.4}" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="8.5" font-weight="600" fill="#004D40" pointer-events="none">${escHtml(lbl)}</text>`);
+          if (g.count > 1) els.push(`<rect x="${(cx - pw / 2).toFixed(1)}" y="${yA + 1.5}" width="${pw.toFixed(1)}" height="${barH - 3}" rx="2" fill="#E6F7F5" pointer-events="none"/>`);
+          els.push(`<text x="${cx.toFixed(1)}" y="${yA + 9.4}" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="8.5" font-weight="600" fill="#0A4D46" pointer-events="none">${escHtml(lbl)}</text>`);
         }
       }
 
       for (const dm of meta.domainsB) {
         const sx = xB(dm.start), ex = xB(dm.end);
-        els.push(`<rect x="${sx.toFixed(1)}" y="${yB}" width="${Math.max(2.5, ex - sx).toFixed(1)}" height="${barH}" rx="2.5" fill="#F6CBBF" stroke="#C13E15" stroke-width="0.65"><title>${escHtml(dm.name)} ${dm.start}–${dm.end}</title></rect>`);
+        els.push(`<rect x="${sx.toFixed(1)}" y="${yB}" width="${Math.max(2.5, ex - sx).toFixed(1)}" height="${barH}" rx="3" fill="#FBE3DA" stroke="#C2410C" stroke-width="0.75"><title>${escHtml(dm.name)} ${dm.start}–${dm.end}</title></rect>`);
       }
       for (const g of groupDomainBlocks(meta.domainsB)) {
         const sx = xB(g.start), ex = xB(g.end), bw = ex - sx;
@@ -1824,25 +2084,25 @@
         const pw = lbl.length * 5.2 + 6;
         if (bw >= pw) {
           const cx = (sx + ex) / 2;
-          if (g.count > 1) els.push(`<rect x="${(cx - pw / 2).toFixed(1)}" y="${yB + 1.5}" width="${pw.toFixed(1)}" height="${barH - 3}" rx="2" fill="#FBE9E7" pointer-events="none"/>`);
-          els.push(`<text x="${cx.toFixed(1)}" y="${yB + 9.4}" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="8.5" font-weight="600" fill="#7D2915" pointer-events="none">${escHtml(lbl)}</text>`);
+          if (g.count > 1) els.push(`<rect x="${(cx - pw / 2).toFixed(1)}" y="${yB + 1.5}" width="${pw.toFixed(1)}" height="${barH - 3}" rx="2" fill="#FEF2EE" pointer-events="none"/>`);
+          els.push(`<text x="${cx.toFixed(1)}" y="${yB + 9.4}" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="8.5" font-weight="600" fill="#8C2D11" pointer-events="none">${escHtml(lbl)}</text>`);
         }
       }
 
       // Dedicated outside-bar contact tick gutters
       const sA = new Set(), sB = new Set();
       for (let i = 0; i < act.length; i++) { sA.add(d.res_i[act[i]]); sB.add(d.res_j[act[i]]); }
-      for (const r of sA) els.push(`<line x1="${xA(r).toFixed(1)}" y1="${yA + barH + 1}" x2="${xA(r).toFixed(1)}" y2="${yRibTop}" stroke="#00776B" stroke-width="1.3" pointer-events="none"/>`);
-      for (const r of sB) els.push(`<line x1="${xB(r).toFixed(1)}" y1="${yRibBot}" x2="${xB(r).toFixed(1)}" y2="${yB - 1}" stroke="#C13E15" stroke-width="1.3" pointer-events="none"/>`);
+      for (const r of sA) els.push(`<line x1="${xA(r).toFixed(1)}" y1="${yA + barH + 1}" x2="${xA(r).toFixed(1)}" y2="${yRibTop}" stroke="#0F766E" stroke-width="1.2" pointer-events="none"/>`);
+      for (const r of sB) els.push(`<line x1="${xB(r).toFixed(1)}" y1="${yRibBot}" x2="${xB(r).toFixed(1)}" y2="${yB - 1}" stroke="#C2410C" stroke-width="1.2" pointer-events="none"/>`);
 
-      // Compact non-overlapping P1..P4 badges on bridge ribbons
+      // Sleek rounded non-overlapping P1..P4 pill badges on bridge ribbons
       const placed = [];
       const lanes = [yRibTop + 14, ym, yRibBot - 14];
       const maxBadges = W < 360 ? 3 : 4;
       for (const p of st.patches.slice(0, maxBadges)) {
         if (activePid && activePid !== p.id) continue;
         const mx = ((xA((p.spanA[0] + p.spanA[1]) / 2) + xB((p.spanB[0] + p.spanB[1]) / 2)) / 2);
-        const bw = 22, bh = 13;
+        const bw = 22, bh = 14;
         const cx = Math.max(padL + bw / 2, Math.min(padL + barW - bw / 2, mx));
         let chosenY = null;
         for (const ly of lanes) {
@@ -1850,18 +2110,18 @@
         }
         if (chosenY == null) continue;
         placed.push({ x: cx, y: chosenY });
-        const col = patchLensColor(p, st.lens, d.paeCutoff);
+        const col = patchLensColor(p, st.lens, d.paeCutoff, meta.maxModels);
         const isEmph = activePid === p.id;
-        els.push(`<g pointer-events="none"><rect x="${(cx - bw / 2).toFixed(1)}" y="${(chosenY - bh / 2).toFixed(1)}" width="${bw}" height="${bh}" rx="3" fill="${isEmph ? col : 'rgba(255,255,255,0.92)'}" stroke="${col}" stroke-width="0.9"/><text x="${cx.toFixed(1)}" y="${(chosenY + 3.2).toFixed(1)}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="8.5" font-weight="700" fill="${isEmph ? '#fff' : '#17263A'}">${escHtml(p.id)}</text></g>`);
+        els.push(`<g pointer-events="none"><rect x="${(cx - bw / 2).toFixed(1)}" y="${(chosenY - bh / 2).toFixed(1)}" width="${bw}" height="${bh}" rx="7" fill="${isEmph ? col : 'rgba(255,255,255,0.93)'}" stroke="${isEmph ? col : 'rgba(148,163,184,0.62)'}" stroke-width="0.85"/><text x="${cx.toFixed(1)}" y="${(chosenY + 3.1).toFixed(1)}" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="8.5" font-weight="700" fill="${isEmph ? '#fff' : '#334155'}">${escHtml(p.id)}</text></g>`);
       }
 
       // Live dark hover/pin single-contact Bezier thread
       const focusK = st.hoveredContact != null ? st.hoveredContact : st.pinnedContact;
       if (focusK != null) {
         const xa = xA(d.res_i[focusK]), xb = xB(d.res_j[focusK]);
-        els.push(`<path d="M ${xa.toFixed(1)} ${yRibTop} C ${xa.toFixed(1)} ${ym.toFixed(1)}, ${xb.toFixed(1)} ${ym.toFixed(1)}, ${xb.toFixed(1)} ${yRibBot}" fill="none" stroke="#17263A" stroke-width="2" pointer-events="none"/>`);
-        els.push(`<circle cx="${xa.toFixed(1)}" cy="${yRibTop}" r="3.1" fill="#00776B" stroke="#fff" stroke-width="1.2" pointer-events="none"/>`);
-        els.push(`<circle cx="${xb.toFixed(1)}" cy="${yRibBot}" r="3.1" fill="#C13E15" stroke="#fff" stroke-width="1.2" pointer-events="none"/>`);
+        els.push(`<path d="M ${xa.toFixed(1)} ${yRibTop} C ${xa.toFixed(1)} ${ym.toFixed(1)}, ${xb.toFixed(1)} ${ym.toFixed(1)}, ${xb.toFixed(1)} ${yRibBot}" fill="none" stroke="#0B2545" stroke-width="2" pointer-events="none"/>`);
+        els.push(`<circle cx="${xa.toFixed(1)}" cy="${yRibTop}" r="3.1" fill="#0F766E" stroke="#fff" stroke-width="1.2" pointer-events="none"/>`);
+        els.push(`<circle cx="${xb.toFixed(1)}" cy="${yRibBot}" r="3.1" fill="#C2410C" stroke="#fff" stroke-width="1.2" pointer-events="none"/>`);
       }
 
       if (!st.patches.length) {
@@ -1902,14 +2162,15 @@
       const dA = domainAt(meta.domainsA, rA), dB = domainAt(meta.domainsB, rB);
       const p = st.patchByContact.get(k);
       const mIdx = rankIndices(d.rank_mask[k]);
-      const dots = [1, 2, 3, 4, 5].map((n) => `<i class="${mIdx.includes(n) ? 'on' : ''}"></i>`).join('');
+      const M = meta.maxModels;
+      const dots = Array.from({ length: M }, (_, i) => i + 1).map((n) => `<i class="${mIdx.includes(n) ? 'on' : ''}"></i>`).join('');
       const diff = d.pae_ij[k] - d.pae_ji[k];
       const dirTxt = Math.abs(diff) < 0.75
         ? `Symmetric frames (Δ ${diff >= 0 ? '+' : ''}${diff.toFixed(1)} Å)`
         : diff < 0
           ? `${escHtml(meta.geneA)} frame tighter (Δ ${diff.toFixed(1)} Å)`
           : `${escHtml(meta.geneB)} frame tighter (Δ +${diff.toFixed(1)} Å)`;
-      const pCol = p ? patchLensColor(p, st.lens, d.paeCutoff) : '#627085';
+      const pCol = p ? patchLensColor(p, st.lens, d.paeCutoff, meta.maxModels) : '#64748B';
       return `
         <div class="l2d-gt-h">
           <span class="l2d-gt-a">${escHtml(meta.geneA)} ${aaA}${rA}</span>
@@ -1917,7 +2178,7 @@
           <span class="l2d-gt-b">${escHtml(meta.geneB)} ${aaB}${rB}</span>
           ${p ? `<span class="l2d-gt-p" style="background:${pCol}">${escHtml(p.id)}</span>` : ''}
         </div>
-        <div class="l2d-gt-row"><span>Consensus</span><b>${d.n_ranks[k]}/5 models [${mIdx.join(',')}] <span class="l2d-gt-dots">${dots}</span></b></div>
+        <div class="l2d-gt-row"><span>Models</span><b>${d.n_ranks[k]}/${M} [${mIdx.join(',')}] <span class="l2d-gt-dots">${dots}</span></b></div>
         <div class="l2d-gt-row"><span>PAE mean / cLIS</span><b>${d.pae[k].toFixed(2)} Å · ${d.clis[k].toFixed(3)}</b></div>
         <div class="l2d-gt-row"><span>PAE A→B vs B→A</span><b>${d.pae_ij[k].toFixed(1)} vs ${d.pae_ji[k].toFixed(1)} Å</b></div>
         <div class="l2d-gt-row"><span>Directionality</span><b style="font-family:var(--sans)">${dirTxt}</b></div>
@@ -1935,12 +2196,12 @@
         : diff < 0 ? `${escHtml(meta.geneA)} frame tighter (Δ ${diff.toFixed(1)} Å)` : `${escHtml(meta.geneB)} frame tighter (Δ +${diff.toFixed(1)} Å)`;
       return `
         <div class="l2d-gt-h">
-          <span class="l2d-gt-p" style="background:${patchLensColor(p, st.lens, d.paeCutoff)}">${escHtml(p.id)}</span>
+          <span class="l2d-gt-p" style="background:${patchLensColor(p, st.lens, d.paeCutoff, meta.maxModels)}">${escHtml(p.id)}</span>
           <span>${p.nContacts} pairs · mean PAE ${p.meanPae.toFixed(1)} Å</span>
         </div>
         <div class="l2d-gt-row"><span class="l2d-gt-a">${escHtml(meta.geneA)} ${p.spanA[0]}–${p.spanA[1]} (${escHtml(domA)})</span></div>
         <div class="l2d-gt-row"><span class="l2d-gt-b">${escHtml(meta.geneB)} ${p.spanB[0]}–${p.spanB[1]} (${escHtml(domB)})</span></div>
-        <div class="l2d-gt-row"><span>Models (max / 5/5)</span><b>${p.maxRanks}/5 · ${Math.round(p.consensusFrac * 100)}%</b></div>
+        <div class="l2d-gt-row"><span>Models (max)</span><b>${p.maxRanks}/${meta.maxModels}</b></div>
         <div class="l2d-gt-row"><span>PAE A→B vs B→A</span><b>${p.meanPaeAB.toFixed(1)} vs ${p.meanPaeBA.toFixed(1)} Å</b></div>
         <div class="l2d-gt-row"><span>Directionality</span><b style="font-family:var(--sans)">${dirTxt}</b></div>
         <div class="l2d-gt-sub">Click ribbon to zoom &amp; highlight in 3D</div>
@@ -1950,15 +2211,15 @@
     function renderAnchors() {
       const list = q('[data-l2d="anchors"]');
       const act = Array.from(activeIndices());
-      const scope = st.brushedIndices ? `Brushed · ${act.length}p` : st.selectedPatchId ? `${st.selectedPatchId} · ${act.length}p` : `${act.length}p`;
+      const scope = st.brushedIndices ? `Brushed · ${act.length}` : st.selectedPatchId ? `${st.selectedPatchId} · ${act.length}` : `${act.length}`;
       q('[data-l2d="anc-cnt"]').textContent = scope;
       const tBtn = q('[data-l2d="toggle-tbl"]');
-      tBtn.textContent = `${st.showFullTable ? '▾ Hide' : '▸ View'} all ${act.length} pairs table`;
+      tBtn.textContent = `${st.showFullTable ? '▾ Hide' : '▸ View'} all ${act.length} contacts`;
       tBtn.setAttribute('aria-expanded', String(st.showFullTable));
-      q('[data-l2d="anc-note"]').textContent = st.anchorSort === 'asym' ? 'Sorted by |PAE A→B − B→A|' : 'Sorted by consensus, PAE';
+      q('[data-l2d="anc-note"]').textContent = st.anchorSort === 'asym' ? 'Sorted by |ΔPAE|' : 'Click row to inspect in 3D';
 
       if (!act.length) {
-        list.innerHTML = `<div class="l2d-anc-empty">No anchor contacts under current filter.</div>`;
+        list.innerHTML = `<div class="l2d-anc-empty">No contacts under current filter.</div>`;
         return;
       }
 
@@ -1968,23 +2229,25 @@
         act.sort((x, y) => (d.n_ranks[y] - d.n_ranks[x]) || (d.pae[x] - d.pae[y]));
       }
 
-      list.innerHTML = act.slice(0, 6).map((k) => {
+      const showAsym = st.lens === 'asymmetry' || st.anchorSort === 'asym';
+      const M = meta.maxModels;
+      list.innerHTML = act.slice(0, 7).map((k) => {
         const rA = d.res_i[k], rB = d.res_j[k];
         const aaA = meta.seqA ? meta.seqA[rA - 1] || '' : '';
         const aaB = meta.seqB ? meta.seqB[rB - 1] || '' : '';
         const dA = domainAt(meta.domainsA, rA), dB = domainAt(meta.domainsB, rB);
         const p = st.patchByContact.get(k);
-        const pCol = p ? patchLensColor(p, st.lens, d.paeCutoff) : '#94A3B8';
+        const pCol = p ? patchLensColor(p, st.lens, d.paeCutoff, M) : '#94A3B8';
         const r = d.n_ranks[k];
-        const cBg = r === 5 ? '#DFF2EF' : r === 4 ? '#E3F0F8' : r === 3 ? '#F5EEDB' : '#F1F3F6';
-        const cFg = r === 5 ? '#005B52' : r === 4 ? '#1A5276' : r === 3 ? '#7A5200' : '#627085';
+        const cBg = r >= M ? '#DCEAF7' : r >= Math.max(2, M - 1) ? '#EAF2FA' : '#F1F5F9';
+        const cFg = r >= M ? '#0B2545' : r >= Math.max(2, M - 1) ? '#154E7A' : '#64748B';
         const diff = d.pae_ij[k] - d.pae_ji[k];
         const aCls = Math.abs(diff) < 0.75 ? 'sym' : diff < 0 ? 'a-anch' : 'b-anch';
         const aTxt = Math.abs(diff) < 0.75 ? 'sym' : `Δ${diff > 0 ? '+' : ''}${diff.toFixed(1)}`;
         const on = st.pinnedContact === k;
-        const domTxt = [dA ? shortDomain(dA.name) : '', dB ? shortDomain(dB.name) : ''].filter(Boolean).join('↔');
+        const domTxt = [dA ? shortDomain(dA.name) : '', dB ? shortDomain(dB.name) : ''].filter(Boolean).join(' ↔ ');
         return `
-          <div class="l2d-arow${on ? ' on' : ''}" data-k="${k}" tabindex="0" role="button" aria-pressed="${on}">
+          <div class="l2d-arow${on ? ' on' : ''}${showAsym ? ' has-asym' : ''}" data-k="${k}" tabindex="0" role="button" aria-pressed="${on}">
             <span class="l2d-aptag"><span class="l2d-pdot" style="background:${pCol}"></span>${p && !st.selectedPatchId ? escHtml(p.id) : ''}</span>
             <span class="l2d-apair">
               <span class="l2d-sa">${aaA}${rA}</span>
@@ -1992,9 +2255,9 @@
               <span class="l2d-sb">${aaB}${rB}</span>
               ${domTxt ? `<span class="l2d-ad">${escHtml(domTxt)}</span>` : ''}
             </span>
-            <span class="l2d-acons" style="background:${cBg};color:${cFg}">${r}/5</span>
+            <span class="l2d-acons" style="background:${cBg};color:${cFg}">${r}/${M}</span>
             <span class="l2d-apae">${d.pae[k].toFixed(1)} Å</span>
-            <span class="l2d-aasym ${aCls}">${aTxt}</span>
+            ${showAsym ? `<span class="l2d-aasym ${aCls}">${aTxt}</span>` : ''}
           </div>
         `;
       }).join('');
@@ -2056,7 +2319,7 @@
           pae: d.pae[k], paeAB: d.pae_ij[k], paeBA: d.pae_ji[k],
           asym: Math.abs(d.pae_ij[k] - d.pae_ji[k]), clis: d.clis[k],
           plddt: (d.plddt_i[k] + d.plddt_j[k]) / 2, pi: d.plddt_i[k], pj: d.plddt_j[k],
-          pCol: p ? patchLensColor(p, st.lens, d.paeCutoff) : '#94A3B8',
+          pCol: p ? patchLensColor(p, st.lens, d.paeCutoff, meta.maxModels) : '#94A3B8',
         });
       }
       const col = st.tblSortCol, dir = st.tblSortAsc ? 1 : -1;
@@ -2075,7 +2338,7 @@
           <td>${escHtml(r.domA)}</td>
           <td class="num l2d-sb">${r.aaB}${r.resB}</td>
           <td>${escHtml(r.domB)}</td>
-          <td class="n" title="Models [${r.mIdx}]">${r.ranks}/5</td>
+          <td class="n" title="Models [${r.mIdx}]">${r.ranks}/${meta.maxModels}</td>
           <td class="n">${r.pae.toFixed(2)}</td>
           <td class="n">${r.paeAB.toFixed(1)}</td>
           <td class="n">${r.paeBA.toFixed(1)}</td>
@@ -2144,60 +2407,204 @@
     }
 
     function buildVectorSvg() {
-      const L = st.layout;
-      const mxW = L ? L.W : 640, mxH = L ? L.H : 370;
+      const mxW = 640, mxH = 440;
+      const S = computeMatrixScene(mxW, mxH);
       const bridgeSvg = q('[data-l2d="bridge-svg"]');
       const bInner = bridgeSvg ? bridgeSvg.innerHTML : '';
       const bVb = bridgeSvg ? (bridgeSvg.getAttribute('viewBox') || '0 0 420 136').split(' ').map(Number) : [0, 0, 420, 136];
-      const pad = 20, headH = 42, bH = 148;
-      const totalW = mxW + pad * 2, totalH = headH + mxH + bH + pad * 3;
+      const pad = 24, headH = 46, legH = 28, bH = 148;
+      const totalW = mxW + pad * 2;
+      const totalH = headH + mxH + legH + bH + pad * 2.5;
+      const M = meta.maxModels;
+      const actN = activeIndices().length;
+      const maxRSeen = st.filtered.length ? Math.max(...Array.from(st.filtered, (k) => d.n_ranks[k])) : 0;
+      const modTxt = st.minRanks > 1 ? `≥${st.minRanks}/${M} models` : `up to ${maxRSeen}/${M} models`;
       const out = [
-        `<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}" height="${totalH}" viewBox="0 0 ${totalW} ${totalH}" style="background:#fff;font-family:'IBM Plex Sans',Helvetica,sans-serif">`,
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}" height="${totalH}" viewBox="0 0 ${totalW} ${totalH}" style="background:#fff;font-family:'IBM Plex Sans',Helvetica,Arial,sans-serif">`,
+        `<defs>`,
+        `  <clipPath id="l2dPlotClip"><rect x="${S.padL}" y="${S.padT}" width="${S.plotW}" height="${S.plotH}"/></clipPath>`,
+        `  <linearGradient id="l2dPaeGrad" x1="0%" y1="0%" x2="100%" y2="0%">`,
+        `    <stop offset="0%" stop-color="#0B2545"/><stop offset="24%" stop-color="#154E7A"/><stop offset="50%" stop-color="#2A7FB0"/><stop offset="76%" stop-color="#66A9D1"/><stop offset="100%" stop-color="#B0D3E8"/>`,
+        `  </linearGradient>`,
+        `  <linearGradient id="l2dAsymGrad" x1="0%" y1="0%" x2="100%" y2="0%">`,
+        `    <stop offset="0%" stop-color="#0F766E"/><stop offset="50%" stop-color="#C2CCD8"/><stop offset="100%" stop-color="#C2410C"/>`,
+        `  </linearGradient>`,
+        `</defs>`,
         `<rect width="100%" height="100%" fill="#FFFFFF"/>`,
-        `<text x="${pad}" y="24" font-size="16" font-weight="700" fill="#17263A">${escHtml(meta.geneA)} × ${escHtml(meta.geneB)} · 2D Contacts (${escHtml(st.lens)})</text>`,
-        `<text x="${pad}" y="40" font-size="11.5" fill="#627085">${activeIndices().length} pairs · ≥${st.minRanks}/5 models · PAE ≤ ${st.maxPae.toFixed(1)} Å · ${st.patches.length} patches</text>`,
+        `<text x="${pad}" y="25" font-size="16" font-weight="700" fill="#0F172A"><tspan fill="#0F766E">${escHtml(meta.geneA)}</tspan> <tspan fill="#94A3B8" font-weight="500">×</tspan> <tspan fill="#C2410C">${escHtml(meta.geneB)}</tspan>${meta.sourceLabel ? ` <tspan font-size="11.5" font-weight="500" fill="#64748B"> · ${escHtml(meta.sourceLabel)}</tspan>` : ''}</text>`,
+        `<text x="${pad}" y="42" font-size="11" fill="#64748B">${actN} residue contacts · ${st.patches.length} patches · PAE ≤ ${st.maxPae.toFixed(1)} Å · ${modTxt}</text>`,
       ];
-      if (L) {
-        const ox = pad, oy = headH + 8;
-        out.push(`<g transform="translate(${ox},${oy})">`);
-        out.push(`<rect x="${L.padL}" y="${L.padT}" width="${L.plotW}" height="${L.plotH}" fill="#FAFCFE" stroke="#CFD8E2"/>`);
-        const cellW = Math.max(4.5, Math.min(18, L.mapX.avgPxPerRes * 0.92));
-        const cellH = Math.max(4.5, Math.min(18, L.mapY.avgPxPerRes * 0.92));
-        for (let i = 0; i < st.filtered.length; i++) {
-          const k = st.filtered[i], cx = L.xOf(d.res_i[k]), cy = L.yOf(d.res_j[k]);
-          if (cx == null || cy == null) continue;
-          out.push(`<rect x="${(cx - cellW / 2).toFixed(1)}" y="${(cy - cellH / 2).toFixed(1)}" width="${cellW.toFixed(1)}" height="${cellH.toFixed(1)}" rx="1" fill="${contactColor(d, k, st.lens)}"/>`);
+
+      // JointGrid 2D Contact Map vector group
+      const ox = pad, oy = headH + 4;
+      out.push(`<g transform="translate(${ox},${oy})">`);
+      out.push(`<rect x="${S.padL}" y="${S.padT}" width="${S.plotW}" height="${S.plotH}" fill="#FFFFFF"/>`);
+      for (const g of S.mapX.gutters) out.push(`<rect x="${(S.padL + g.px0).toFixed(1)}" y="${S.padT}" width="${(g.px1 - g.px0).toFixed(1)}" height="${S.plotH}" fill="#F3F6FA"/>`);
+      for (const g of S.mapY.gutters) out.push(`<rect x="${S.padL}" y="${(S.padT + g.px0).toFixed(1)}" width="${S.plotW}" height="${(g.px1 - g.px0).toFixed(1)}" fill="#F3F6FA"/>`);
+
+      // Subtle gridlines
+      for (const tk of S.ticksX) out.push(`<line x1="${tk.x.toFixed(1)}" y1="${S.padT}" x2="${tk.x.toFixed(1)}" y2="${S.padT + S.plotH}" stroke="#F1F5F9" stroke-width="0.85"/>`);
+      for (const tk of S.ticksY) out.push(`<line x1="${S.padL}" y1="${tk.y.toFixed(1)}" x2="${S.padL + S.plotW}" y2="${tk.y.toFixed(1)}" stroke="#F1F5F9" stroke-width="0.85"/>`);
+
+      // Top Pfam domain track (Protein A, Teal)
+      for (const seg of S.mapX.segments) {
+        out.push(`<rect x="${(S.padL + seg.px0).toFixed(1)}" y="${S.domAY}" width="${seg.pxLen.toFixed(1)}" height="${S.domAH}" rx="3.5" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.7"/>`);
+        for (const dm of meta.domainsA) {
+          const lo = Math.max(dm.start, seg.start), hi = Math.min(dm.end, seg.end);
+          if (lo > hi) continue;
+          const sx = S.padL + S.mapX.resEdgeToPx(lo, false), ex = S.padL + S.mapX.resEdgeToPx(hi, true);
+          out.push(`<rect x="${sx.toFixed(1)}" y="${S.domAY}" width="${Math.max(3, ex - sx).toFixed(1)}" height="${S.domAH}" rx="3" fill="#D6F0EC" stroke="#0F766E" stroke-width="0.8"/>`);
         }
-        out.push(`<text x="${L.padL}" y="14" font-size="11.5" font-weight="700" fill="#00776B">${escHtml(meta.geneA)} (${meta.lenA} aa)</text>`);
-        out.push(`<text transform="translate(11,${(L.padT + L.plotH / 2).toFixed(1)}) rotate(-90)" text-anchor="middle" font-size="11" font-weight="700" fill="#C13E15">${escHtml(meta.geneB)} (${meta.lenB} aa)</text>`);
-        out.push(`</g>`);
+        for (const g of groupDomainBlocks(meta.domainsA)) {
+          const lo = Math.max(g.start, seg.start), hi = Math.min(g.end, seg.end);
+          if (lo > hi) continue;
+          const sx = S.padL + S.mapX.resEdgeToPx(lo, false), ex = S.padL + S.mapX.resEdgeToPx(hi, true);
+          const lbl = g.count > 1 && lo === g.start && hi === g.end ? `${g.short} ×${g.count}` : g.short;
+          if (ex - sx >= lbl.length * 5.6 + 8) {
+            out.push(`<text x="${((sx + ex) / 2).toFixed(1)}" y="${(S.domAY + S.domAH / 2 + 3.2).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#0A4D46">${escHtml(lbl)}</text>`);
+          }
+        }
+        out.push(`<line x1="${(S.padL + seg.px0).toFixed(1)}" y1="${S.histAY0}" x2="${(S.padL + seg.px1).toFixed(1)}" y2="${S.histAY0}" stroke="#E2E8F0" stroke-width="0.75"/>`);
       }
-      out.push(`<svg x="${pad}" y="${headH + mxH + pad * 1.6}" width="${mxW}" height="${bH}" viewBox="${bVb.join(' ')}">${bInner}</svg>`);
+      const barWA = Math.max(2.2, Math.min(7.5, S.mapX.avgPxPerRes * 0.76));
+      for (const [r, cnt] of S.degA) {
+        const px = S.xOf(r); if (px == null) continue;
+        const bh = Math.max(2.5, (cnt / S.maxDegA) * S.histAMaxH);
+        const op = (!S.hasSubset || S.degActA.has(r)) ? '0.74' : '0.16';
+        out.push(`<rect x="${(px - barWA / 2).toFixed(1)}" y="${(S.histAY0 - bh).toFixed(1)}" width="${barWA.toFixed(1)}" height="${bh.toFixed(1)}" rx="1.2" fill="#0F766E" fill-opacity="${op}"/>`);
+      }
+
+      // Right marginal hotspot histogram + Pfam domain track (Protein B, Coral)
+      for (const seg of S.mapY.segments) {
+        out.push(`<line x1="${S.histBX0}" y1="${(S.padT + seg.px0).toFixed(1)}" x2="${S.histBX0}" y2="${(S.padT + seg.px1).toFixed(1)}" stroke="#E2E8F0" stroke-width="0.75"/>`);
+      }
+      const barHB = Math.max(2.2, Math.min(7.5, S.mapY.avgPxPerRes * 0.76));
+      for (const [r, cnt] of S.degB) {
+        const py = S.yOf(r); if (py == null) continue;
+        const bw = Math.max(2.5, (cnt / S.maxDegB) * S.histBMaxW);
+        const op = (!S.hasSubset || S.degActB.has(r)) ? '0.72' : '0.16';
+        out.push(`<rect x="${S.histBX0.toFixed(1)}" y="${(py - barHB / 2).toFixed(1)}" width="${bw.toFixed(1)}" height="${barHB.toFixed(1)}" rx="1.2" fill="#C2410C" fill-opacity="${op}"/>`);
+      }
+      for (const seg of S.mapY.segments) {
+        out.push(`<rect x="${S.domBX}" y="${(S.padT + seg.px0).toFixed(1)}" width="${S.domBW}" height="${seg.pxLen.toFixed(1)}" rx="3.5" fill="#F1F5F9" stroke="#E2E8F0" stroke-width="0.7"/>`);
+        for (const dm of meta.domainsB) {
+          const lo = Math.max(dm.start, seg.start), hi = Math.min(dm.end, seg.end);
+          if (lo > hi) continue;
+          const sy = S.padT + S.mapY.resEdgeToPx(lo, false), ey = S.padT + S.mapY.resEdgeToPx(hi, true);
+          out.push(`<rect x="${S.domBX}" y="${sy.toFixed(1)}" width="${S.domBW}" height="${Math.max(3, ey - sy).toFixed(1)}" rx="3" fill="#FBE3DA" stroke="#C2410C" stroke-width="0.8"/>`);
+        }
+        for (const g of groupDomainBlocks(meta.domainsB)) {
+          const lo = Math.max(g.start, seg.start), hi = Math.min(g.end, seg.end);
+          if (lo > hi) continue;
+          const sy = S.padT + S.mapY.resEdgeToPx(lo, false), ey = S.padT + S.mapY.resEdgeToPx(hi, true);
+          const lbl = g.count > 1 && lo === g.start && hi === g.end ? `${g.short} ×${g.count}` : g.short;
+          if (ey - sy >= lbl.length * 5.6 + 8) {
+            out.push(`<text transform="translate(${(S.domBX + S.domBW / 2 - 3.2).toFixed(1)},${((sy + ey) / 2).toFixed(1)}) rotate(90)" text-anchor="middle" font-size="9.5" font-weight="600" fill="#8C2D11">${escHtml(lbl)}</text>`);
+          }
+        }
+      }
+
+      // Clipped plot interior: soft patch envelopes, precision discs, patch pills, anchor callouts
+      out.push(`<g clip-path="url(#l2dPlotClip)">`);
+      for (const env of S.envelopes) {
+        out.push(`<rect x="${env.bx0.toFixed(1)}" y="${env.by0.toFixed(1)}" width="${env.bw.toFixed(1)}" height="${env.bh.toFixed(1)}" rx="10" fill="${env.col}" fill-opacity="${env.isEmph ? '0.11' : '0.05'}" stroke="${env.col}" stroke-opacity="${env.isEmph ? '0.72' : '0.22'}" stroke-width="${env.isEmph ? '1.35' : '0.9'}"/>`);
+      }
+      for (const pt of S.pts) {
+        const op = pt.dimmed ? '0.14' : '0.96';
+        const sw = pt.dimmed ? '0' : (pt.r >= 4.4 ? '1.0' : '0.75');
+        out.push(`<circle cx="${pt.cx.toFixed(1)}" cy="${pt.cy.toFixed(1)}" r="${pt.r.toFixed(2)}" fill="${pt.col}" fill-opacity="${op}" stroke="#FFFFFF" stroke-opacity="0.88" stroke-width="${sw}"/>`);
+        if (!pt.dimmed && pt.lightOutline) {
+          out.push(`<circle cx="${pt.cx.toFixed(1)}" cy="${pt.cy.toFixed(1)}" r="${pt.r.toFixed(2)}" fill="none" stroke="#0B2545" stroke-opacity="0.22" stroke-width="0.55"/>`);
+        }
+      }
+      for (const env of S.envelopes) {
+        if (!env.tag) continue;
+        const { tag, tagW, tagH, isEmph, col, p } = env;
+        out.push(`<rect x="${tag.x.toFixed(1)}" y="${tag.y.toFixed(1)}" width="${tagW}" height="${tagH}" rx="7" fill="${isEmph ? col : '#FFFFFF'}" fill-opacity="${isEmph ? '1' : '0.92'}" stroke="${isEmph ? col : '#94A3B8'}" stroke-opacity="${isEmph ? '1' : '0.52'}" stroke-width="0.8"/>`);
+        out.push(`<text x="${(tag.x + tagW / 2).toFixed(1)}" y="${(tag.y + tagH / 2 + 3.1).toFixed(1)}" text-anchor="middle" font-size="8.8" font-weight="700" fill="${isEmph ? '#FFFFFF' : '#334155'}">${escHtml(p.id)}</text>`);
+      }
+      for (const c of S.callouts) {
+        out.push(`<line x1="${c.sx.toFixed(1)}" y1="${c.sy.toFixed(1)}" x2="${c.ex.toFixed(1)}" y2="${c.ey.toFixed(1)}" stroke="#64748B" stroke-opacity="0.68" stroke-width="0.85"/>`);
+        out.push(`<rect x="${c.x.toFixed(1)}" y="${c.y.toFixed(1)}" width="${c.w}" height="${c.h}" rx="4" fill="#FFFFFF" fill-opacity="0.94" stroke="#94A3B8" stroke-opacity="0.52" stroke-width="0.75"/>`);
+        out.push(`<text x="${(c.x + c.w / 2).toFixed(1)}" y="${(c.y + c.h / 2 + 3.2).toFixed(1)}" text-anchor="middle" font-size="9.5" font-weight="600"><tspan fill="#0F766E">${escHtml(c.lblA)}</tspan><tspan fill="#94A3B8">–</tspan><tspan fill="#C2410C">${escHtml(c.lblB)}</tspan></text>`);
+      }
+      out.push(`</g>`);
+
+      // Publication L-spines + top/right hairlines + outward numeric ticks + axis titles
+      out.push(`<line x1="${S.padL}" y1="${S.padT}" x2="${S.padL + S.plotW}" y2="${S.padT}" stroke="#E2E8F0" stroke-width="0.85"/>`);
+      out.push(`<line x1="${S.padL + S.plotW}" y1="${S.padT}" x2="${S.padL + S.plotW}" y2="${S.padT + S.plotH}" stroke="#E2E8F0" stroke-width="0.85"/>`);
+      out.push(`<polyline points="${S.padL},${S.padT} ${S.padL},${S.padT + S.plotH} ${S.padL + S.plotW},${S.padT + S.plotH}" fill="none" stroke="#334155" stroke-width="1.15"/>`);
+      for (const tk of S.ticksX) {
+        out.push(`<line x1="${tk.x.toFixed(1)}" y1="${S.padT + S.plotH}" x2="${tk.x.toFixed(1)}" y2="${S.padT + S.plotH + 4}" stroke="#475569" stroke-width="1"/>`);
+        out.push(`<text x="${tk.x.toFixed(1)}" y="${S.padT + S.plotH + 15}" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="10" fill="#475569">${tk.r}</text>`);
+      }
+      for (const tk of S.ticksY) {
+        out.push(`<line x1="${S.padL}" y1="${tk.y.toFixed(1)}" x2="${S.padL - 4}" y2="${tk.y.toFixed(1)}" stroke="#475569" stroke-width="1"/>`);
+        out.push(`<text x="${S.padL - 7}" y="${(tk.y + 3.4).toFixed(1)}" text-anchor="end" font-family="IBM Plex Mono, monospace" font-size="10" fill="#475569">${tk.r}</text>`);
+      }
+      out.push(`<text x="${(S.padL + S.plotW / 2).toFixed(1)}" y="${mxH - 6}" text-anchor="middle" font-size="11" font-weight="700" fill="#0F766E">${escHtml(meta.geneA)} residue <tspan font-weight="500" font-size="10" fill="#64748B">(${meta.lenA} aa)</tspan></text>`);
+      out.push(`<text transform="translate(13,${(S.padT + S.plotH / 2).toFixed(1)}) rotate(-90)" text-anchor="middle" font-size="11" font-weight="700" fill="#C2410C">${escHtml(meta.geneB)} residue <tspan font-weight="500" font-size="10" fill="#64748B">(${meta.lenB} aa)</tspan></text>`);
+      out.push(`</g>`);
+
+      // Crisp vector colorbar & model-size legend row
+      const ly = headH + mxH + 16;
+      const lx = pad + S.padL;
+      if (st.lens === 'pae') {
+        out.push(`<text x="${lx}" y="${ly}" font-size="10.5" font-weight="700" fill="#0F172A">PAE</text>`);
+        out.push(`<text x="${lx + 28}" y="${ly}" font-family="IBM Plex Mono, monospace" font-size="10" fill="#475569">0 Å</text>`);
+        out.push(`<rect x="${lx + 52}" y="${ly - 8}" width="104" height="9" rx="4" fill="url(#l2dPaeGrad)" stroke="#CBD5E1" stroke-width="0.6"/>`);
+        out.push(`<text x="${lx + 162}" y="${ly}" font-family="IBM Plex Mono, monospace" font-size="10" fill="#475569">${st.maxPae.toFixed(0)} Å</text>`);
+      } else if (st.lens === 'asymmetry') {
+        out.push(`<text x="${lx}" y="${ly}" font-size="10.5" font-weight="700" fill="#0F172A">ΔPAE</text>`);
+        out.push(`<text x="${lx + 36}" y="${ly}" font-size="10" fill="#0F766E">${escHtml(meta.geneA)}</text>`);
+        out.push(`<rect x="${lx + 76}" y="${ly - 8}" width="84" height="9" rx="4" fill="url(#l2dAsymGrad)" stroke="#CBD5E1" stroke-width="0.6"/>`);
+        out.push(`<text x="${lx + 166}" y="${ly}" font-size="10" fill="#C2410C">${escHtml(meta.geneB)}</text>`);
+      } else {
+        out.push(`<text x="${lx}" y="${ly}" font-size="10.5" font-weight="700" fill="#0F172A">Models</text>`);
+        for (let r = 1; r <= M; r++) {
+          const cx = lx + 48 + (r - 1) * 34;
+          const rad = 2.6 + 2.8 * (r / Math.max(1, M));
+          out.push(`<circle cx="${cx}" cy="${ly - 3.5}" r="${rad.toFixed(1)}" fill="${consColor(r, M)}"/>`);
+          out.push(`<text x="${cx + rad + 4}" y="${ly}" font-family="IBM Plex Mono, monospace" font-size="9.5" fill="#475569">${r}/${M}</text>`);
+        }
+      }
+      if (st.lens !== 'consensus') {
+        const sx = lx + 220;
+        out.push(`<text x="${sx}" y="${ly}" font-size="10.5" font-weight="700" fill="#0F172A">Size</text>`);
+        out.push(`<circle cx="${sx + 34}" cy="${ly - 3.5}" r="3.0" fill="#154E7A"/>`);
+        out.push(`<text x="${sx + 41}" y="${ly}" font-family="IBM Plex Mono, monospace" font-size="9.5" fill="#475569">1/${M}</text>`);
+        out.push(`<circle cx="${sx + 74}" cy="${ly - 3.5}" r="5.5" fill="#0B2545"/>`);
+        out.push(`<text x="${sx + 84}" y="${ly}" font-family="IBM Plex Mono, monospace" font-size="9.5" fill="#475569">${M}/${M} models</text>`);
+      }
+
+      // Domain Contact Map ribbon cleanly stacked below
+      const by = headH + mxH + legH + 14;
+      out.push(`<line x1="${pad}" y1="${by - 8}" x2="${totalW - pad}" y2="${by - 8}" stroke="#E2E8F0" stroke-width="0.8"/>`);
+      out.push(`<svg x="${pad}" y="${by}" width="${mxW}" height="${bH}" viewBox="${bVb.join(' ')}">${bInner}</svg>`);
       out.push(`</svg>`);
       return out.join('\n');
     }
 
     function exportPng() {
-      const mxCanvas = q('[data-l2d="mx-canvas"]'), svgEl = q('[data-l2d="bridge-svg"]');
-      if (!mxCanvas || !svgEl) return;
-      const svgUrl = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svgEl)], { type: 'image/svg+xml;charset=utf-8' }));
+      const svgStr = buildVectorSvg();
+      const mW = /width="(\d+(?:\.\d+)?)"/.exec(svgStr);
+      const mH = /height="(\d+(?:\.\d+)?)"/.exec(svgStr);
+      const w = mW ? Math.ceil(+mW[1]) : 688;
+      const h = mH ? Math.ceil(+mH[1]) : 680;
+      const scale = 3;
+      const svgUrl = URL.createObjectURL(new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' }));
       const img = new Image();
       img.onload = () => {
-        const pad = 20, headH = 44, dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const mw = Math.round(mxCanvas.width / dpr), mh = Math.round(mxCanvas.height / dpr), bh = 148;
         const out = document.createElement('canvas');
-        out.width = (mw + pad * 2) * 2; out.height = (headH + mh + bh + pad * 3) * 2;
+        out.width = w * scale;
+        out.height = h * scale;
         const c = out.getContext('2d');
-        c.scale(2, 2);
-        c.fillStyle = '#FFFFFF'; c.fillRect(0, 0, mw + pad * 2, headH + mh + bh + pad * 3);
-        c.fillStyle = '#17263A'; c.font = '700 16px "Archivo", sans-serif';
-        c.fillText(`${meta.geneA} × ${meta.geneB} · 2D Contacts (${st.lens})`, pad, 24);
-        c.fillStyle = '#627085'; c.font = '500 11.5px "IBM Plex Sans", sans-serif';
-        c.fillText(`${activeIndices().length} pairs · ≥${st.minRanks}/5 models · PAE ≤ ${st.maxPae.toFixed(1)} Å · ${st.patches.length} patches`, pad, 40);
-        c.drawImage(mxCanvas, pad, headH + 8, mw, mh);
-        c.drawImage(img, pad, headH + mh + pad * 1.4, mw, bh);
+        c.fillStyle = '#FFFFFF';
+        c.fillRect(0, 0, out.width, out.height);
+        c.scale(scale, scale);
+        c.drawImage(img, 0, 0, w, h);
         URL.revokeObjectURL(svgUrl);
-        out.toBlob((blob) => { if (blob) triggerDl(`atlas_${meta.geneA}_${meta.geneB}_2d.png`, blob, 'image/png'); }, 'image/png');
+        out.toBlob((blob) => { if (blob) triggerDl(`atlas_${meta.geneA}_${meta.geneB}_2d_300dpi.png`, blob, 'image/png'); }, 'image/png');
       };
       img.src = svgUrl;
     }
@@ -2233,13 +2640,13 @@
       const s = getSummary();
       const lines = [
         `## 2D Residue-Pair Contacts`,
-        `- **Filtered contacts**: ${s.filteredContacts} of ${s.totalContacts} pairs (≥${s.minModels}/5 models, PAE ≤ ${s.maxPae.toFixed(1)} Å) · **Patches**: ${s.nPatches}`,
+        `- **Filtered contacts**: ${s.filteredContacts} of ${s.totalContacts} pairs (≥${s.minModels}/${meta.maxModels} models, PAE ≤ ${s.maxPae.toFixed(1)} Å) · **Patches**: ${s.nPatches}`,
       ];
       if (s.patches.length) {
         lines.push(`| Patch | ${meta.geneA} span | ${meta.geneB} span | Pairs | Mean PAE | A→B / B→A | Max models |`);
         lines.push(`|---|---|---|---:|---:|---:|---:|`);
         for (const p of s.patches.slice(0, 8)) {
-          lines.push(`| ${p.id} | ${p.spanA} (${p.domainA}) | ${p.spanB} (${p.domainB}) | ${p.contacts} | ${p.meanPae.toFixed(1)} Å | ${p.meanPaeAB.toFixed(1)} / ${p.meanPaeBA.toFixed(1)} Å | ${p.maxModels}/5 |`);
+          lines.push(`| ${p.id} | ${p.spanA} (${p.domainA}) | ${p.spanB} (${p.domainB}) | ${p.contacts} | ${p.meanPae.toFixed(1)} Å | ${p.meanPaeAB.toFixed(1)} / ${p.meanPaeBA.toFixed(1)} Å | ${p.maxModels}/${meta.maxModels} |`);
         }
       }
       return lines.join('\n');
@@ -2276,6 +2683,12 @@
       qAll('[data-l2d="mode"] button').forEach((x) => x.classList.toggle('on', x.dataset.mode === st.mode));
       renderAll();
     };
+    q('[data-l2d="labels-btn"]').onclick = (e) => {
+      st.showLabels = !st.showLabels;
+      e.currentTarget.setAttribute('aria-pressed', String(st.showLabels));
+      e.currentTarget.classList.toggle('on', st.showLabels);
+      renderMatrix();
+    };
     q('[data-l2d="brush-btn"]').onclick = (e) => {
       st.brushMode = !st.brushMode;
       e.currentTarget.setAttribute('aria-pressed', String(st.brushMode));
@@ -2300,16 +2713,22 @@
       qAll('[data-l2d="asort"] button').forEach((x) => x.classList.toggle('on', x.dataset.asort === st.anchorSort));
       renderAnchors();
     };
-    q('[data-l2d="copy-cx"]').onclick = (e) => {
-      const cmd = chimeraxSelectCmd();
-      if (cmd) copyText(cmd, e.currentTarget);
-    };
-    q('[data-l2d="sync-3d"]').onclick = (e) => {
-      emitSelectionTo3D(true);
-      const b = e.currentTarget, prev = b.textContent;
-      b.textContent = 'Synced ✓';
-      setTimeout(() => { b.textContent = prev; }, 1200);
-    };
+    const copyCxBtn = q('[data-l2d="copy-cx"]');
+    if (copyCxBtn) {
+      copyCxBtn.onclick = (e) => {
+        const cmd = chimeraxSelectCmd();
+        if (cmd) copyText(cmd, e.currentTarget);
+      };
+    }
+    const sync3dBtn = q('[data-l2d="sync-3d"]');
+    if (sync3dBtn) {
+      sync3dBtn.onclick = (e) => {
+        emitSelectionTo3D(true);
+        const b = e.currentTarget, prev = b.textContent;
+        b.textContent = 'Synced ✓';
+        setTimeout(() => { b.textContent = prev; }, 1200);
+      };
+    }
     q('[data-l2d="toggle-tbl"]').onclick = () => {
       st.showFullTable = !st.showFullTable;
       q('[data-l2d="tbl-drawer"]').hidden = !st.showFullTable;
@@ -2339,7 +2758,7 @@
         }
         else if (kind === 'svg') triggerDl(`${stem}_2d.svg`, buildVectorSvg(), 'image/svg+xml;charset=utf-8');
         else if (kind === 'png') exportPng();
-        else if (kind === 'cx-sel') copyText(chimeraxSelectCmd(), q('[data-l2d="copy-cx"]'));
+        else if (kind === 'cx-sel') copyText(chimeraxSelectCmd(), q('[data-l2d="exp-btn"]'));
         else if (kind === 'md') copyText(getMarkdown(), null);
       };
     });

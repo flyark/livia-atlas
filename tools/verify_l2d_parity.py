@@ -280,8 +280,9 @@ def run(args, man, prov_path, decode, dec_name, url):
         blob, ha, hb = row
         fwd = as_lists(decode(blob, rc.pae_cutoff))
         rev = transpose(fwd)
+        orders = ((ha, hb, fwd, 'A,B'),) if ha == hb else ((ha, hb, fwd, 'A,B'), (hb, ha, rev, 'B,A'))
         for strat in strategies:
-            for qa, qb, want, tag in ((ha, hb, fwd, 'A,B'), (hb, ha, rev, 'B,A')):
+            for qa, qb, want, tag in orders:
                 try:
                     got = rc.lookup(qa, qb, strat)
                 except Exception as e:
