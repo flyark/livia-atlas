@@ -945,7 +945,8 @@
             </span>
             <div class="l2d-pacts">
               <div class="l2d-miniseg" data-l2d="asort" role="group" aria-label="Sort contacts">
-                <button type="button" data-asort="score" class="on">Best PAE</button>
+                <button type="button" data-asort="pae" class="on">Best PAE</button>
+                <button type="button" data-asort="models">Models</button>
                 <button type="button" data-asort="asym">ΔPAE</button>
               </div>
             </div>
@@ -971,8 +972,8 @@
                 <th data-col="domA">Domain A</th>
                 <th data-col="resB">${escHtml(meta.geneB)}</th>
                 <th data-col="domB">Domain B</th>
-                <th data-col="ranks" class="n sorted">Models</th>
-                <th data-col="pae" class="n">PAE (Å)</th>
+                <th data-col="ranks" class="n">Models</th>
+                <th data-col="pae" class="n sorted asc">PAE (Å)</th>
                 <th data-col="paeAB" class="n">A→B</th>
                 <th data-col="paeBA" class="n">B→A</th>
                 <th data-col="asym" class="n">|ΔPAE|</th>
@@ -993,12 +994,12 @@
       mode: 'full',         // 'full' | 'auto' | 'compressed'
       showLabels: true,
       brushMode: false,
-      anchorSort: 'score',  // 'score' | 'asym'
+      anchorSort: 'pae',    // 'pae' | 'models' | 'asym'
       showAllPatches: false,
       showFullTable: false,
       tblSearch: '',
-      tblSortCol: 'ranks',
-      tblSortAsc: false,
+      tblSortCol: 'pae',
+      tblSortAsc: true,
       filtered: new Int32Array(0),
       patches: [],
       patchByContact: new Map(),
@@ -1420,7 +1421,13 @@
       const callouts = [];
       if (st.showLabels && pts.length) {
         const pool = Array.from(activeIndices()).filter((k) => ptByK.has(k));
-        pool.sort((x, y) => (d.n_ranks[y] - d.n_ranks[x]) || (d.pae[x] - d.pae[y]));
+        if (st.anchorSort === 'models') {
+          pool.sort((x, y) => (d.n_ranks[y] - d.n_ranks[x]) || (d.pae[x] - d.pae[y]));
+        } else if (st.anchorSort === 'asym') {
+          pool.sort((x, y) => (Math.abs(d.pae_ij[y] - d.pae_ji[y]) - Math.abs(d.pae_ij[x] - d.pae_ji[x])) || (d.pae[x] - d.pae[y]));
+        } else {
+          pool.sort((x, y) => (d.pae[x] - d.pae[y]) || (d.n_ranks[y] - d.n_ranks[x]));
+        }
         const maxCallouts = compact ? 3 : 4;
         const picked = [];
         const minSepPx = st.selectedPatchId ? 32 : 48;
@@ -2158,8 +2165,10 @@
 
       if (st.anchorSort === 'asym') {
         act.sort((x, y) => (Math.abs(d.pae_ij[y] - d.pae_ji[y]) - Math.abs(d.pae_ij[x] - d.pae_ji[x])) || (d.pae[x] - d.pae[y]));
-      } else {
+      } else if (st.anchorSort === 'models') {
         act.sort((x, y) => (d.n_ranks[y] - d.n_ranks[x]) || (d.pae[x] - d.pae[y]));
+      } else {
+        act.sort((x, y) => (d.pae[x] - d.pae[y]) || (d.n_ranks[y] - d.n_ranks[x]));
       }
 
       const showAsym = st.lens === 'asymmetry' || st.anchorSort === 'asym';
@@ -2572,7 +2581,7 @@
 
     function getMarkdown() {
       const s = getSummary();
-      const act = Array.from(activeIndices()).sort((x, y) => (d.n_ranks[y] - d.n_ranks[x]) || (d.pae[x] - d.pae[y]));
+      const act = Array.from(activeIndices()).sort((x, y) => (d.pae[x] - d.pae[y]) || (d.n_ranks[y] - d.n_ranks[x]));
       const uA = new Set(act.map((k) => d.res_i[k])), uB = new Set(act.map((k) => d.res_j[k]));
       const lines = [
         `## 2D Residue-Pair Contacts`,
@@ -2609,7 +2618,8 @@
       st.lens = b.dataset.lens;
       qAll('[data-l2d="lens"] button').forEach((x) => x.classList.toggle('on', x.dataset.lens === st.lens));
       if (st.lens === 'asymmetry') st.anchorSort = 'asym';
-      else if (st.anchorSort === 'asym') st.anchorSort = 'score';
+      else if (st.lens === 'consensus') st.anchorSort = 'models';
+      else st.anchorSort = 'pae';
       qAll('[data-l2d="asort"] button').forEach((x) => x.classList.toggle('on', x.dataset.asort === st.anchorSort));
       renderAll();
     };
@@ -2650,6 +2660,7 @@
       if (!b) return;
       st.anchorSort = b.dataset.asort;
       qAll('[data-l2d="asort"] button').forEach((x) => x.classList.toggle('on', x.dataset.asort === st.anchorSort));
+      renderMatrix();
       renderAnchors();
     };
     const copyCxBtn = q('[data-l2d="copy-cx"]');
