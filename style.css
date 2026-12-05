@@ -1201,8 +1201,17 @@ details.livia-drawer > .drawer-body { margin-top: 8px; padding: 10px 12px; borde
 .l2d-sep { width: 1px; height: 20px; background: var(--line); flex: none; }
 .l2d-seg { height: 30px; background: #fff; }
 .l2d-seg button { padding: 0 8px; height: 100%; font-size: 12px; display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.l2d-seg button.zero:not(.on) { color: #94A3B8; }
 .l2d-cnt { font: 500 10px var(--mono); opacity: 0.72; }
 .l2d-seg button.on .l2d-cnt { opacity: 0.92; }
+.l2d-src-seg { display: inline-flex; height: 26px; margin-left: 4px; vertical-align: middle; background: #fff; }
+.l2d-src-seg button { padding: 0 9px; height: 100%; font: 600 11.5px var(--sans); display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.l2d-src-sc { font: 500 10.5px var(--mono); opacity: 0.72; }
+.l2d-src-seg button.on .l2d-src-sc { opacity: 0.92; }
+.l2d-src-sel { height: 26px; margin-left: 4px; padding: 0 7px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); font: 600 11.5px var(--sans); vertical-align: middle; }
+.l2d-agree-ctl { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.l2d-agree-sel { height: 30px; padding: 0 7px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--ink); font: 500 11.5px var(--sans); cursor: pointer; }
+.l2d-agree-sel:disabled { opacity: 0.45; cursor: not-allowed; background: #F1F5F9; }
 .l2d-pae-ctl { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .l2d-pae-ctl input[type="range"] { width: 88px; accent-color: var(--navy); cursor: pointer; margin: 0; height: 18px; }
 .l2d-pae-val { display: inline-block; min-width: 44px; text-align: right; font: 600 11.5px var(--mono); color: var(--ink); padding: 2px 5px; border-radius: 5px; background: #fff; border: 1px solid var(--line); }

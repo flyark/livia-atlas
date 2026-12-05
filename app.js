@@ -6169,7 +6169,7 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
     const cp = $('#pair-res-copy'); if (cp) cp.onclick = (e) => { navigator.clipboard && navigator.clipboard.writeText(location.href).then(() => { e.target.textContent = 'Copied'; }, () => {}); };
     if (!pairResScrolled && (hqP.get('resA') || hqP.get('resB'))) { pairResScrolled = true; $('#c-pair-res').scrollIntoView({ behavior: 'auto', block: 'start' }); }
   };
-  let _l2dStarted = false, _l2dResOwned = false;
+  let _l2dStarted = false, _l2dResOwned = false, _l2dPacks = [], _l2dActiveId = '', _l2dT = null;
   const setPairRes = (side, val) => {
     _l2dResOwned = false;
     if (side === 'B') { RESB = parseRes(val); if ($('#pair-res-b')) $('#pair-res-b').value = hasResQ(RESB) ? resLabel(RESB) : ''; }
@@ -6185,7 +6185,7 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
     $('#model-pick').value = String(i);
     { const tr = app.querySelector(`.models tbody tr[data-i="${i}"]`); if (tr && tr.hidden) { if (tr.classList.contains('cons') && consB) setCons(true); else if (more) setOpen(true); } }   // a hidden model chosen from the list: open its group
     app.querySelectorAll('.models tbody tr').forEach((x) => x.classList.toggle('on', +x.dataset.i === i));
-    if (fromUser) syncPairUrl();
+    if (fromUser) { syncPairUrl(); sync2DToPred(rowsP[i]); }
     ifaceView($('#iface'), { sp, P, O, pred: rowsP[i], B, canvasId: 'iface-canvas', foldSeq: (P.clen || 0) + (oLen || 0) > 1200 });
   };
   $('#model-pick').onchange = (e) => pick(+e.target.value, true);
@@ -6543,7 +6543,7 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
     const qUrl = safeL2dUrl(rawQ);
     if (qUrl) {
       const base = qUrl.endsWith('/') ? qUrl : qUrl + '/';
-      out.push({ url: base, fallback: null, keysUrl: base + 'l2d_keys.json', manifestUrl: base + 'l2d_manifest.json', label: 'Preview pack', isPreview: true });
+      out.push({ id: '__preview__', dsId: '', url: base, fallback: null, keysUrl: base + 'l2d_keys.json', manifestUrl: base + 'l2d_manifest.json', label: 'Preview pack', bestIlis: part.best, models: 5, modelInfo: [], isPreview: true });
     }
     const dsList = (REG && REG.datasets) || [];
     const seen = new Set();
@@ -6555,12 +6555,28 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
       const reg = dsList.find((x) => x.id === id);
       if (reg && reg.l2d && reg.l2d.url) {
         const u = safeL2dUrl(reg.l2d.url);
-        if (u) out.push({
+        if (!u) continue;
+        // Extract exact per-rank model metadata from this screen's best-iLIS run
+        const runPreds = part.preds.filter((x) => sp.dsIds[x.di] === id && x.run === p.run);
+        const modelInfo = [];
+        const seenRank = new Set();
+        for (const rp of runPreds) {
+          const rk = Number.isFinite(rp.rank) ? rp.rank : null;
+          if (rk == null || seenRank.has(rk)) continue;
+          seenRank.add(rk);
+          modelInfo.push({ rank: rk, model: Number.isFinite(rp.model) ? rp.model : null, ilis: Number.isFinite(rp.iLIS) ? rp.iLIS : null });
+        }
+        modelInfo.sort((a, b) => a.rank - b.rank);
+        out.push({
+          id,
+          dsId: id,
           url: u.endsWith('/') ? u : u + '/',
           fallback: reg.l2d.fallback || null,
           keysUrl: reg.l2d.keys ? new URL(reg.l2d.keys, location.href).href : '',
           manifestUrl: '',
           models: reg.l2d.models || reg.models || 5,
+          bestIlis: Number.isFinite(p.iLIS) ? p.iLIS : null,
+          modelInfo,
           label: reg.short || reg.id,
           isPreview: false,
         });
@@ -6591,41 +6607,73 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
     }
     return null;
   };
+  const mount2DSource = (srcId, rankBit = null) => {
+    const card2d = $('#c-pair-2d');
+    const pack = _l2dPacks.find((x) => x.id === srcId) || _l2dPacks[0];
+    if (!card2d || !pack || !_l2dT) return;
+    const T = _l2dT;
+    const { src, dec } = pack;
+    _l2dActiveId = pack.id;
+    let srcLbl = src.label;
+    if (src.isPreview && dec.meta && Number.isFinite(dec.meta.bestIlis) && Math.abs(dec.meta.bestIlis - part.best) > 0.025) {
+      srcLbl = `${src.label} · L2D3 iLIS ${dec.meta.bestIlis.toFixed(3)}`;
+    }
+    stopL2D();
+    card2d.hidden = false;
+    L2D_CTRL = L2D.mountPairCard(card2d, {
+      data: dec,
+      sources: _l2dPacks.map((x) => ({
+        id: x.id, label: x.src.label, bestIlis: x.src.bestIlis,
+        models: x.src.models || 5, nContacts: x.dec.n,
+      })),
+      activeSourceId: pack.id,
+      onSelectSource: (nextId) => mount2DSource(nextId, null),
+      initialRank: rankBit,
+      meta: {
+        geneA: P.gene, geneB: O.gene, accA: P.acc || '', accB: O.acc || '',
+        lenA: T[0].len || P.clen || (T[0].seq || '').length,
+        lenB: T[1].len || oLen || (T[1].seq || '').length,
+        seqA: T[0].seq || '', seqB: T[1].seq || '',
+        domainsA: T[0].doms || [], domainsB: T[1].doms || [],
+        bestIlis: src.bestIlis != null ? src.bestIlis : part.best,
+        sourceLabel: srcLbl,
+        maxModels: src.models || 5,
+        modelInfo: src.modelInfo || [],
+      },
+      showTip, hideTip, tipQ,
+      onSelect3D: set2DSelection,
+      onHover3D: hover2DOn3D,
+      onClear3D: () => clear2DSelection(false),
+    });
+    mountSections();
+  };
+  const sync2DToPred = (pred) => {
+    if (!pred || !_l2dPacks.length) return;
+    const dsId = sp.dsIds[pred.di];
+    const pack = _l2dPacks.find((x) => x.src.dsId === dsId);
+    if (!pack) return;
+    const M = pack.src.models || 5;
+    const rk = (M > 1 && Number.isFinite(pred.rank) && pred.rank >= 1 && pred.rank <= M) ? pred.rank : null;
+    if (_l2dActiveId !== pack.id) {
+      mount2DSource(pack.id, rk);
+    } else if (L2D_CTRL && typeof L2D_CTRL.setModel === 'function') {
+      L2D_CTRL.setModel(rk);
+    }
+  };
   const initPair2D = async (T) => {
+    if (T && T.length >= 2) _l2dT = T;
     if (_l2dStarted || !window.L2D || !T || T.length < 2) return;
     const srcs = resolveL2dSources();
     if (!srcs.length) return;
     _l2dStarted = true;
-    const card2d = $('#c-pair-2d');
-    if (!card2d) return;
-    for (const src of srcs) {
+    const results = await Promise.all(srcs.map(async (src) => {
       const dec = await lookupL2dInSource(src, T[0].seq, T[1].seq);
-      if (stale(gen)) return;
-      if (!dec) continue;
-      let srcLbl = src.label;
-      if (src.isPreview && dec.meta && Number.isFinite(dec.meta.bestIlis) && Math.abs(dec.meta.bestIlis - part.best) > 0.025) {
-        srcLbl = `${src.label} · L2D3 iLIS ${dec.meta.bestIlis.toFixed(3)}`;
-      }
-      stopL2D();
-      card2d.hidden = false;
-      L2D_CTRL = L2D.mountPairCard(card2d, {
-        data: dec,
-        meta: {
-          geneA: P.gene, geneB: O.gene, accA: P.acc || '', accB: O.acc || '',
-          lenA: T[0].len || P.clen || (T[0].seq || '').length,
-          lenB: T[1].len || oLen || (T[1].seq || '').length,
-          seqA: T[0].seq || '', seqB: T[1].seq || '',
-          domainsA: T[0].doms || [], domainsB: T[1].doms || [],
-          bestIlis: part.best, sourceLabel: srcLbl, maxModels: src.models || 5,
-        },
-        showTip, hideTip, tipQ,
-        onSelect3D: set2DSelection,
-        onHover3D: hover2DOn3D,
-        onClear3D: () => clear2DSelection(false),
-      });
-      mountSections();
-      return;
-    }
+      return dec ? { id: src.id, src, dec } : null;
+    }));
+    if (stale(gen)) return;
+    _l2dPacks = results.filter(Boolean);
+    if (!_l2dPacks.length) return;
+    mount2DSource(_l2dPacks[0].id, null);
   };
   $('#iface')._onIface = (T) => { MONO.T = T; renderPairResLook(); for (const s of [MS.q, MS.p]) { if (s.entry) monoMap(s); monoRecolor(s); } initPair2D(T); };   // a model selected (a Ranked models row or the menu): both structures follow it
   $('#iface')._onDoms = (T) => { if (L2D_CTRL && T && T.length === 2) L2D_CTRL.setDomains(T[0].doms || [], T[1].doms || []); };

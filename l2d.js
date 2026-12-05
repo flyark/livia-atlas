@@ -347,12 +347,14 @@
   }
 
   // ---------------------------------------------------------------- Analysis helpers
-  function filter(d, { minRanks = 1, maxPae = Infinity, indices = null } = {}) {
+  function filter(d, { minRanks = 1, maxPae = Infinity, rankBit = null, indices = null } = {}) {
     const src = indices || null, out = [];
     const N = src ? src.length : d.n;
+    const bitMask = (rankBit != null && rankBit >= 1 && rankBit <= 5) ? (1 << (rankBit - 1)) : 0;
     for (let t = 0; t < N; t++) {
       const k = src ? src[t] : t;
-      if (d.n_ranks[k] >= minRanks && d.pae[k] <= maxPae) out.push(k);
+      const rankOk = bitMask ? ((d.rank_mask[k] & bitMask) !== 0) : (d.n_ranks[k] >= minRanks);
+      if (rankOk && d.pae[k] <= maxPae) out.push(k);
     }
     return Int32Array.from(out);
   }
@@ -808,7 +810,20 @@
       bestIlis: (opts.meta && opts.meta.bestIlis) != null ? opts.meta.bestIlis : (d.meta ? d.meta.bestIlis : null),
       packBestIlis: d.meta && Number.isFinite(d.meta.bestIlis) ? d.meta.bestIlis : null,
       sourceLabel: (opts.meta && opts.meta.sourceLabel) || '',
+      modelInfo: (opts.meta && Array.isArray(opts.meta.modelInfo)) ? opts.meta.modelInfo : [],
       maxModels,
+    };
+    const sources = Array.isArray(opts.sources) ? opts.sources : [];
+    const activeSourceId = opts.activeSourceId || (sources[0] && sources[0].id) || '';
+    const infoByRank = new Map();
+    for (const mi of meta.modelInfo) if (mi && Number.isFinite(mi.rank)) infoByRank.set(mi.rank, mi);
+    const fmtModelLabel = (r) => {
+      const mi = infoByRank.get(r);
+      if (!mi) return `Rank ${r}`;
+      const bits = [`Rank ${r}`];
+      if (Number.isFinite(mi.model)) bits.push(`model ${mi.model}`);
+      if (Number.isFinite(mi.ilis)) bits.push(`iLIS ${mi.ilis.toFixed(3)}`);
+      return bits.join(' · ');
     };
 
     const tipFn = typeof opts.showTip === 'function' ? opts.showTip : null;
@@ -835,7 +850,9 @@
       if (localTip) localTip.hidden = true;
     };
 
-    const helpText = `Residue-to-residue contacts (Cβ ≤ 8 Å, PAE ≤ 12 Å) aggregated across ${meta.maxModels} AlphaFold-Multimer models. Click any contact or domain ribbon to highlight it on the 3D structures above; drag on the map to zoom, or Shift+drag to select a region onto 3D.`;
+    const helpText = meta.maxModels > 1
+      ? `Residue-to-residue contacts (Cβ ≤ 8 Å, PAE ≤ 12 Å) aggregated across ${meta.maxModels} AlphaFold-Multimer models. Switch screens in the header, inspect All models or any individual model rank (#1–#${meta.maxModels}), or filter by model agreement. Note: per-contact PAE is the mean across models sharing that contact. Click any contact or domain ribbon to highlight it on the 3D structures above; drag on the map to zoom, or Shift+drag to select a region onto 3D.`
+      : `Residue-to-residue contacts (Cβ ≤ 8 Å, PAE ≤ 12 Å) from a single AlphaFold-Multimer model. Click any contact or domain ribbon to highlight it on the 3D structures above; drag on the map to zoom, or Shift+drag to select a region onto 3D.`;
     const qiHtml = typeof opts.tipQ === 'function'
       ? opts.tipQ(helpText)
       : `<button type="button" class="qi" aria-label="${escHtml(helpText)}" data-tip="${escHtml(helpText)}">?</button>`;
@@ -843,26 +860,61 @@
     const q = (sel) => cardEl.querySelector(sel);
     const qAll = (sel) => cardEl.querySelectorAll(sel);
 
-    const consBtnsHtml = Array.from({ length: meta.maxModels }, (_, idx) => {
+    const initRank = (opts.initialRank != null && opts.initialRank >= 1 && opts.initialRank <= meta.maxModels) ? +opts.initialRank : null;
+
+    let srcCtrlHtml = '';
+    if (sources.length >= 2 && sources.length <= 3) {
+      srcCtrlHtml = ` <div class="seg l2d-src-seg" data-l2d="src-seg" role="group" aria-label="Source prediction screen">${sources.map((s) => {
+        const on = s.id === activeSourceId;
+        const ilisTxt = Number.isFinite(s.bestIlis) ? ` · ${s.bestIlis.toFixed(3)}` : '';
+        const tip = `${s.label}${Number.isFinite(s.bestIlis) ? ` (best iLIS ${s.bestIlis.toFixed(3)})` : ''} · ${s.models || 5} models · ${s.nContacts} contacts`;
+        return `<button type="button" data-src="${escHtml(s.id)}" class="${on ? 'on' : ''}" title="${escHtml(tip)}">${escHtml(s.label)}<span class="l2d-src-sc">${ilisTxt}</span></button>`;
+      }).join('')}</div>`;
+    } else if (sources.length >= 4) {
+      srcCtrlHtml = ` <select class="l2d-src-sel" data-l2d="src-sel" aria-label="Source prediction screen">${sources.map((s) => {
+        const sel = s.id === activeSourceId ? ' selected' : '';
+        const ilisTxt = Number.isFinite(s.bestIlis) ? ` · iLIS ${s.bestIlis.toFixed(3)}` : '';
+        return `<option value="${escHtml(s.id)}"${sel}>${escHtml(s.label)}${ilisTxt} (${s.nContacts})</option>`;
+      }).join('')}</select>`;
+    } else if (meta.sourceLabel) {
+      srcCtrlHtml = ` <span class="l2d-src-tag" title="Source screen">${escHtml(meta.sourceLabel)}</span>`;
+    }
+
+    const multiModel = meta.maxModels > 1;
+    const modelBtnsHtml = [
+      `<button type="button" data-rank="0"${initRank == null ? ' class="on"' : ''} title="All ${meta.maxModels} models combined">All</button>`,
+      ...Array.from({ length: meta.maxModels }, (_, idx) => {
+        const r = idx + 1;
+        return `<button type="button" data-rank="${r}"${initRank === r ? ' class="on"' : ''} title="${escHtml(fmtModelLabel(r))}">#${r}</button>`;
+      }),
+    ].join('');
+    const agreeOptsHtml = Array.from({ length: meta.maxModels }, (_, idx) => {
       const r = idx + 1;
-      const lbl = r === 1 ? 'All' : r === meta.maxModels ? `${r}/${meta.maxModels}` : `≥${r}/${meta.maxModels}`;
-      return `<button type="button" data-r="${r}"${r === 1 ? ' class="on"' : ''}>${lbl}</button>`;
+      const lbl = r === 1 ? `Any (≥1/${meta.maxModels})` : r === meta.maxModels ? `${r}/${meta.maxModels}` : `≥${r}/${meta.maxModels}`;
+      return `<option value="${r}">${lbl}</option>`;
     }).join('');
 
     cardEl.innerHTML = `
       <div class="card-head l2d-head">
         <div class="l2d-head-l">
-          <h2>2D contacts${qiHtml} <span class="l2d-pair-pill"><span class="l2d-pa">${escHtml(meta.geneA)}</span> <span class="muted">×</span> <span class="l2d-pb">${escHtml(meta.geneB)}</span></span>${meta.sourceLabel ? ` <span class="l2d-src-tag" title="Source screen">${escHtml(meta.sourceLabel)}</span>` : ''}</h2>
+          <h2>2D contacts${qiHtml} <span class="l2d-pair-pill"><span class="l2d-pa">${escHtml(meta.geneA)}</span> <span class="muted">×</span> <span class="l2d-pb">${escHtml(meta.geneB)}</span></span>${srcCtrlHtml}</h2>
           <div class="l2d-sub" data-l2d="sub"></div>
         </div>
         <div class="l2d-head-r" data-l2d="sel-badge" hidden></div>
       </div>
 
       <div class="l2d-bar" role="toolbar" aria-label="2D contact filters and color options">
+        ${multiModel ? `
         <div class="l2d-grp">
-          <span class="l2d-lbl">Models</span>
-          <div class="seg l2d-seg" data-l2d="cons" role="group" aria-label="Minimum model agreement">${consBtnsHtml}</div>
+          <span class="l2d-lbl">Model</span>
+          <div class="seg l2d-seg" data-l2d="mrank" role="group" aria-label="Select all models or a specific model rank">${modelBtnsHtml}</div>
         </div>
+        <div class="l2d-grp">
+          <label class="l2d-agree-ctl" title="Minimum number of models agreeing on each contact (active when Model = All)">
+            <span class="l2d-lbl">Agree</span>
+            <select class="l2d-agree-sel" data-l2d="cons-sel" aria-label="Minimum model agreement">${agreeOptsHtml}</select>
+          </label>
+        </div>` : ''}
 
         <div class="l2d-grp">
           <label class="l2d-pae-ctl">
@@ -876,7 +928,7 @@
           <span class="l2d-lbl">Color</span>
           <div class="seg l2d-seg" data-l2d="lens" role="group" aria-label="Color contacts by">
             <button type="button" data-lens="pae" class="on">PAE</button>
-            <button type="button" data-lens="consensus">Models</button>
+            ${multiModel ? '<button type="button" data-lens="consensus">Models</button>' : ''}
             <button type="button" data-lens="asymmetry">Asymmetry</button>
           </div>
           <details class="dmenu l2d-exp" data-l2d="exp-menu">
@@ -988,6 +1040,7 @@
     `;
 
     const st = {
+      selectedRank: initRank, // null (all models) | 1..maxModels
       minRanks: 1,
       maxPae: d.paeCutoff || 12,
       lens: 'pae',          // 'pae' | 'consensus' | 'asymmetry'
@@ -1087,7 +1140,7 @@
     }
 
     function recompute() {
-      st.filtered = filter(d, { minRanks: st.minRanks, maxPae: st.maxPae });
+      st.filtered = filter(d, { minRanks: st.minRanks, maxPae: st.maxPae, rankBit: st.selectedRank });
       st.patches = detectPatches(d, 12, { indices: st.filtered });
       st.patchByContact.clear();
       st.patchColorById.clear();
@@ -1125,7 +1178,10 @@
 
       const sub = q('[data-l2d="sub"]');
       if (nFilt === 0) {
-        sub.innerHTML = `<b>0 / ${d.n}</b> contacts pass current filters (≥${st.minRanks}/${M} models, PAE ≤ ${st.maxPae.toFixed(1)} Å)`;
+        const scopeTxt = st.selectedRank != null
+          ? `${fmtModelLabel(st.selectedRank)}, PAE ≤ ${st.maxPae.toFixed(1)} Å`
+          : `≥${st.minRanks}/${M} models, PAE ≤ ${st.maxPae.toFixed(1)} Å`;
+        sub.innerHTML = `<b>0 / ${d.n}</b> contacts pass current filters (${escHtml(scopeTxt)})`;
       } else {
         const uA = new Set(), uB = new Set();
         let nAtMax = 0, maxR = 0;
@@ -1136,10 +1192,26 @@
           if (r > maxR) maxR = r;
           if (r >= M) nAtMax++;
         }
-        const coreTxt = nAtMax > 0
-          ? `<b>${nAtMax}</b> at ${M}/${M} models`
-          : `up to <b>${maxR}/${M}</b> models`;
-        sub.innerHTML = `<b>${nFilt}</b>${nFilt < d.n ? ` / ${d.n}` : ''} residue contacts · <b>${uA.size}</b> ${escHtml(meta.geneA)} × <b>${uB.size}</b> ${escHtml(meta.geneB)} residues (${coreTxt})`;
+        const tailTxt = st.selectedRank != null
+          ? escHtml(fmtModelLabel(st.selectedRank))
+          : M <= 1
+            ? '1 model'
+            : nAtMax > 0
+              ? `<b>${nAtMax}</b> at ${M}/${M} models`
+              : `up to <b>${maxR}/${M}</b> models`;
+        sub.innerHTML = `<b>${nFilt}</b>${nFilt < d.n ? ` / ${d.n}` : ''} residue contacts · <b>${uA.size}</b> ${escHtml(meta.geneA)} × <b>${uB.size}</b> ${escHtml(meta.geneB)} residues (${tailTxt})`;
+      }
+
+      const emptyB = q('[data-l2d="mx-empty"] b');
+      const emptySp = q('[data-l2d="mx-empty"] span');
+      if (emptyB && emptySp) {
+        if (st.selectedRank != null) {
+          emptyB.textContent = `No contacts in ${fmtModelLabel(st.selectedRank)}`;
+          emptySp.textContent = 'This model has no residue contacts passing the current PAE cutoff.';
+        } else {
+          emptyB.textContent = 'No contacts match current filters';
+          emptySp.textContent = 'Relax the model agreement or PAE cutoff to inspect lower-confidence contacts.';
+        }
       }
 
       const selBadge = q('[data-l2d="sel-badge"]');
@@ -1154,83 +1226,32 @@
 
       q('[data-l2d="exp-n"]').textContent = `${activeIndices().length} rows`;
 
-      const counts = {};
-      for (let r = 1; r <= M; r++) counts[r] = filter(d, { minRanks: r, maxPae: st.maxPae }).length;
-      qAll('[data-l2d="cons"] button').forEach((b) => {
-        const r = +b.dataset.r;
-        const lbl = r === 1 ? 'All' : r === M ? `${r}/${M}` : `≥${r}/${M}`;
-        b.innerHTML = `${lbl} <span class="l2d-cnt">${counts[r] || 0}</span>`;
-        b.classList.toggle('on', st.minRanks === r);
-      });
-    }
-
-    function renderPatchStrip() {
-      const strip = q('[data-l2d="strip"]');
-      const patches = st.patches;
-      strip.classList.toggle('expanded', st.showAllPatches);
-
-      if (!patches.length) {
-        strip.innerHTML = `<span class="muted" style="font-size:12px">0 patches under current filter</span>`;
-        return;
+      if (M > 1) {
+        const allCnt = filter(d, { minRanks: 1, maxPae: st.maxPae }).length;
+        const perRank = {};
+        for (let r = 1; r <= M; r++) perRank[r] = filter(d, { rankBit: r, maxPae: st.maxPae }).length;
+        qAll('[data-l2d="mrank"] button').forEach((b) => {
+          const r = +b.dataset.rank;
+          const cnt = r === 0 ? allCnt : (perRank[r] || 0);
+          b.innerHTML = `${r === 0 ? 'All' : `#${r}`} <span class="l2d-cnt">${cnt}</span>`;
+          b.classList.toggle('on', r === 0 ? st.selectedRank == null : st.selectedRank === r);
+          b.classList.toggle('zero', r > 0 && cnt === 0);
+          b.title = r === 0
+            ? `All ${M} models (${allCnt} contacts at PAE ≤ ${st.maxPae.toFixed(1)} Å)`
+            : `${fmtModelLabel(r)} · ${cnt} contacts at PAE ≤ ${st.maxPae.toFixed(1)} Å`;
+        });
+        const sel = q('[data-l2d="cons-sel"]');
+        if (sel) {
+          sel.disabled = st.selectedRank != null;
+          sel.value = String(st.minRanks);
+          Array.from(sel.options).forEach((opt) => {
+            const r = +opt.value;
+            const c = filter(d, { minRanks: r, maxPae: st.maxPae }).length;
+            const lbl = r === 1 ? `Any (≥1/${M})` : r === M ? `${r}/${M}` : `≥${r}/${M}`;
+            opt.textContent = `${lbl} · ${c}`;
+          });
+        }
       }
-
-      const cap = patches.length > 6 ? 5 : patches.length;
-      const visCount = st.showAllPatches ? patches.length : Math.min(patches.length, cap);
-      const vis = patches.slice(0, visCount);
-      if (!st.showAllPatches && st.selectedPatchId) {
-        const idx = patches.findIndex((p) => p.id === st.selectedPatchId);
-        if (idx >= visCount) vis.push(patches[idx]);
-      }
-
-      const allOn = !st.selectedPatchId && !st.brushedIndices;
-      const parts = [`
-        <button type="button" class="l2d-pchip all-chip${allOn ? ' on' : ''}" data-pid="" role="option" aria-selected="${allOn}">
-          <span class="l2d-pid">All</span><span class="l2d-pmeta">${st.filtered.length}</span>
-        </button>
-      `];
-
-      for (const p of vis) {
-        const on = st.selectedPatchId === p.id;
-        const col = patchLensColor(p, st.lens, d.paeCutoff, meta.maxModels);
-        const domA = patchDomainTag(meta.domainsA, d.res_i, p.indices, meta.lenA);
-        const domB = patchDomainTag(meta.domainsB, d.res_j, p.indices, meta.lenB);
-        parts.push(`
-          <button type="button" class="l2d-pchip${on ? ' on' : ''}" data-pid="${escHtml(p.id)}" role="option" aria-selected="${on}"
-                  title="${escHtml(`${p.id}: ${meta.geneA} ${p.spanA[0]}–${p.spanA[1]} (${domA}) ↔ ${meta.geneB} ${p.spanB[0]}–${p.spanB[1]} (${domB}) · ${p.nContacts} contacts · mean PAE ${p.meanPae.toFixed(1)} Å · up to ${p.maxRanks}/${meta.maxModels} models`)}">
-            <span class="l2d-pdot" style="background:${col}"></span>
-            <span class="l2d-pid">${escHtml(p.id)}</span>
-            <span class="l2d-pmeta">${p.nContacts} · ${p.meanPae.toFixed(1)}Å</span>
-          </button>
-        `);
-      }
-
-      if (patches.length > cap) {
-        parts.push(`
-          <button type="button" class="l2d-pmore" data-l2d="pmore" aria-expanded="${st.showAllPatches}">
-            ${st.showAllPatches ? 'Fewer ▴' : `+${patches.length - cap} more ▾`}
-          </button>
-        `);
-      }
-
-      strip.innerHTML = parts.join('');
-      strip.querySelectorAll('.l2d-pchip[data-pid]').forEach((btn) => {
-        const pid = btn.dataset.pid || null;
-        const pObj = pid ? patches.find((x) => x.id === pid) : null;
-        btn.onclick = () => selectPatch(pid);
-        btn.onmouseenter = (ev) => {
-          st.hoveredPatchId = pid;
-          renderMatrix();
-          renderBridge();
-          if (pObj) showTip(formatPatchTooltip(pObj), ev.clientX, ev.clientY);
-        };
-        btn.onmousemove = (ev) => { if (pObj) showTip(formatPatchTooltip(pObj), ev.clientX, ev.clientY); };
-        btn.onmouseleave = () => {
-          hideTip();
-          if (st.hoveredPatchId) { st.hoveredPatchId = null; renderMatrix(); renderBridge(); }
-        };
-      });
-      const mb = strip.querySelector('[data-l2d="pmore"]');
-      if (mb) mb.onclick = () => { st.showAllPatches = !st.showAllPatches; renderPatchStrip(); };
     }
 
     function computePaddedBox(x0, x1, y0, y1, frac = 0.22, minSpan = 18) {
@@ -1265,14 +1286,14 @@
     function renderLegend() {
       const el = q('[data-l2d="legend"]');
       const M = meta.maxModels;
-      const sizeLeg = `
+      const sizeLeg = M > 1 ? `
         <span class="l2d-leg-sep">·</span>
         <span class="l2d-leg-k">Size</span>
         <span class="l2d-szleg" title="Circle size reflects how many of the ${M} models agree on the contact">
           <i class="s1"></i><span class="num">1/${M}</span>
           <i class="s2"></i><span class="num">${M}/${M}</span>
         </span>
-      `;
+      ` : '';
       if (st.lens === 'pae') {
         el.innerHTML = `
           <span class="l2d-leg-k">PAE</span>
@@ -2361,7 +2382,9 @@
       const uA = new Set(), uB = new Set();
       let maxRSeen = 0;
       for (const k of actArr) { uA.add(d.res_i[k]); uB.add(d.res_j[k]); if (d.n_ranks[k] > maxRSeen) maxRSeen = d.n_ranks[k]; }
-      const modTxt = st.minRanks > 1 ? `≥${st.minRanks}/${M} models` : `up to ${maxRSeen}/${M} models`;
+      const modTxt = st.selectedRank != null
+        ? fmtModelLabel(st.selectedRank)
+        : M <= 1 ? '1 model' : (st.minRanks > 1 ? `≥${st.minRanks}/${M} models` : `up to ${maxRSeen}/${M} models`);
       const out = [
         `<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}" height="${totalH}" viewBox="0 0 ${totalW} ${totalH}" style="background:#fff;font-family:'IBM Plex Sans',Helvetica,Arial,sans-serif">`,
         `<defs>`,
@@ -2511,7 +2534,7 @@
           out.push(`<text x="${cx + rad + 4}" y="${ly}" font-family="IBM Plex Mono, monospace" font-size="9.5" fill="#475569">${r}/${M}</text>`);
         }
       }
-      if (st.lens !== 'consensus') {
+      if (st.lens !== 'consensus' && M > 1) {
         const sx = lx + 220;
         out.push(`<text x="${sx}" y="${ly}" font-size="10.5" font-weight="700" fill="#0F172A">Size</text>`);
         out.push(`<circle cx="${sx + 34}" cy="${ly - 3.5}" r="3.0" fill="#154E7A"/>`);
@@ -2554,8 +2577,10 @@
 
     function getSummary() {
       return {
+        source: meta.sourceLabel || '',
         totalContacts: d.n,
         filteredContacts: st.filtered.length,
+        selectedRank: st.selectedRank,
         minModels: st.minRanks,
         maxPae: st.maxPae,
         lens: st.lens,
@@ -2583,9 +2608,12 @@
       const s = getSummary();
       const act = Array.from(activeIndices()).sort((x, y) => (d.pae[x] - d.pae[y]) || (d.n_ranks[y] - d.n_ranks[x]));
       const uA = new Set(act.map((k) => d.res_i[k])), uB = new Set(act.map((k) => d.res_j[k]));
+      const modScope = st.selectedRank != null
+        ? fmtModelLabel(st.selectedRank)
+        : meta.maxModels <= 1 ? '1 model' : `≥${s.minModels}/${meta.maxModels} models`;
       const lines = [
-        `## 2D Residue-Pair Contacts`,
-        `- **Filtered contacts**: ${s.filteredContacts} of ${s.totalContacts} pairs · ${uA.size} ${meta.geneA} × ${uB.size} ${meta.geneB} residues (≥${s.minModels}/${meta.maxModels} models, PAE ≤ ${s.maxPae.toFixed(1)} Å)`,
+        `## 2D Residue-Pair Contacts${meta.sourceLabel ? ` (${meta.sourceLabel})` : ''}`,
+        `- **Filtered contacts**: ${s.filteredContacts} of ${s.totalContacts} pairs · ${uA.size} ${meta.geneA} × ${uB.size} ${meta.geneB} residues (${modScope}, PAE ≤ ${s.maxPae.toFixed(1)} Å)`,
       ];
       if (act.length) {
         lines.push(`| ${meta.geneA} | ${meta.geneB} | Models | Mean PAE | A→B / B→A | cLIS |`);
@@ -2601,12 +2629,38 @@
     }
 
     // Wire interactive listeners
-    q('[data-l2d="cons"]').onclick = (e) => {
-      const b = e.target.closest('button[data-r]');
-      if (!b) return;
-      st.minRanks = +b.dataset.r;
-      recompute();
-    };
+    const srcSeg = q('[data-l2d="src-seg"]');
+    if (srcSeg && typeof opts.onSelectSource === 'function') {
+      srcSeg.onclick = (e) => {
+        const b = e.target.closest('button[data-src]');
+        if (!b || b.dataset.src === activeSourceId) return;
+        opts.onSelectSource(b.dataset.src);
+      };
+    }
+    const srcSel = q('[data-l2d="src-sel"]');
+    if (srcSel && typeof opts.onSelectSource === 'function') {
+      srcSel.onchange = (e) => {
+        if (e.target.value && e.target.value !== activeSourceId) opts.onSelectSource(e.target.value);
+      };
+    }
+    const mrankEl = q('[data-l2d="mrank"]');
+    if (mrankEl) {
+      mrankEl.onclick = (e) => {
+        const b = e.target.closest('button[data-rank]');
+        if (!b) return;
+        const r = +b.dataset.rank;
+        st.selectedRank = r === 0 ? null : r;
+        recompute();
+      };
+    }
+    const consSelEl = q('[data-l2d="cons-sel"]');
+    if (consSelEl) {
+      consSelEl.onchange = (e) => {
+        st.selectedRank = null;
+        st.minRanks = Math.max(1, +e.target.value || 1);
+        recompute();
+      };
+    }
     q('[data-l2d="pae"]').oninput = (e) => {
       st.maxPae = parseFloat(e.target.value);
       q('[data-l2d="pae-val"]').textContent = `${st.maxPae.toFixed(1)} Å`;
@@ -2646,6 +2700,7 @@
     };
     q('[data-l2d="reset-zoom"]').onclick = () => clearSelectionState(true);
     q('[data-l2d="reset-filters"]').onclick = () => {
+      st.selectedRank = null;
       st.minRanks = 1;
       st.maxPae = d.paeCutoff || 12;
       st.selectedPatchId = null;
@@ -2893,11 +2948,17 @@
         if (st.destroyed) return;
         meta.domainsA = domsA || [];
         meta.domainsB = domsB || [];
-        renderPatchStrip();
         renderMatrix();
         renderBridge();
         renderAnchors();
         if (st.showFullTable) renderFullTable();
+      },
+      setModel(rankBit) {
+        if (st.destroyed) return;
+        const next = (rankBit != null && rankBit >= 1 && rankBit <= meta.maxModels) ? +rankBit : null;
+        if (st.selectedRank === next) return;
+        st.selectedRank = next;
+        recompute();
       },
       clearSelection() {
         if (!st.destroyed) clearSelectionState(false);
