@@ -907,9 +907,9 @@
               <button type="button" class="btn sm l2d-subbtn on" data-l2d="labels-btn" aria-pressed="true" title="Toggle top-anchor residue labels on the contact map">Labels</button>
               <button type="button" class="btn sm l2d-subbtn" data-l2d="brush-btn" aria-pressed="false" title="Drag on the map to highlight a region on the 3D structures (or Shift+drag)">Select 3D</button>
               <div class="l2d-miniseg" data-l2d="mode" role="group" aria-label="Map axis range">
-                <button type="button" data-mode="auto" class="on">Auto-crop</button>
+                <button type="button" data-mode="full" class="on">Full</button>
+                <button type="button" data-mode="auto">Auto-crop</button>
                 <button type="button" data-mode="compressed" title="Collapse empty sequence gaps between contact regions">Compact</button>
-                <button type="button" data-mode="full">Full</button>
               </div>
             </div>
           </div>
@@ -990,7 +990,7 @@
       minRanks: 1,
       maxPae: d.paeCutoff || 12,
       lens: 'pae',          // 'pae' | 'consensus' | 'asymmetry'
-      mode: 'auto',         // 'auto' | 'compressed' | 'full'
+      mode: 'full',         // 'full' | 'auto' | 'compressed'
       showLabels: true,
       brushMode: false,
       anchorSort: 'score',  // 'score' | 'asym'
