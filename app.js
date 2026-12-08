@@ -845,12 +845,34 @@ function structLink(host, x, cls, text = 'Open in LIVIA ↗') {
 // Keep-Alive socket on hover/focus (with an 8 s timeout and 15 s freshness window), and
 // archRange() hedges with HTTP/2 parallel-chunked requests (up to 12 streams of ~400 KB) via
 // the Cloudflare relay if direct headers do not arrive quickly; whichever finishes first wins.
-const RELAY = (window.LIVIA_CONFIG && window.LIVIA_CONFIG.proxy)
-  ? window.LIVIA_CONFIG.proxy.replace(/\/?$/, '/')
-  : (DEV ? 'http://localhost:8787/' : 'https://livia-proxy.pages.dev/');
-let viaRelay = false, ebiWarmAt = 0, ebiWarming = false, relayBlockedUntil = 0;
+const RELAYS = (window.LIVIA_CONFIG && Array.isArray(window.LIVIA_CONFIG.proxies) && window.LIVIA_CONFIG.proxies.length)
+  ? window.LIVIA_CONFIG.proxies.map((u) => String(u).replace(/\/?$/, '/'))
+  : (window.LIVIA_CONFIG && window.LIVIA_CONFIG.proxy)
+    ? [String(window.LIVIA_CONFIG.proxy).replace(/\/?$/, '/')]
+    : (DEV ? ['http://localhost:8787/'] : ['https://livia-proxy.pages.dev/', 'https://livia-proxy.flyark.workers.dev/']);
+const RELAY = RELAYS[0];
+let viaRelay = false, ebiWarmAt = 0, ebiWarming = false, relayIdx = 0;
+const relayDownUntil = new Map();
 const isEbiWarm = () => Date.now() - ebiWarmAt < 15000;
-const isRelayBlocked = () => Date.now() < relayBlockedUntil;
+const activeRelays = () => {
+  const now = Date.now(), out = [];
+  for (let i = 0; i < RELAYS.length; i++) {
+    const u = RELAYS[(relayIdx + i) % RELAYS.length];
+    if ((relayDownUntil.get(u) || 0) <= now) out.push(u);
+  }
+  return out;
+};
+const isRelayBlocked = () => activeRelays().length === 0;
+const markRelayDown = (u, ms = 60000) => {
+  relayDownUntil.set(u, Date.now() + ms);
+  if (RELAYS[relayIdx] === u && RELAYS.length > 1) relayIdx = (relayIdx + 1) % RELAYS.length;
+};
+const markRelayUp = (u) => {
+  relayDownUntil.delete(u);
+  const idx = RELAYS.indexOf(u);
+  if (idx >= 0) relayIdx = idx;
+};
+const isNetErr = (e) => !!(e && (e instanceof TypeError || /Failed to fetch|NetworkError|Load failed/i.test(e.message || '')));
 const sleepMs = (ms, sig) => new Promise((res, rej) => {
   if (sig && sig.aborted) { rej(sig.reason || new DOMException('aborted', 'AbortError')); return; }
   const tid = setTimeout(() => { if (sig) sig.removeEventListener('abort', onAb); res(); }, ms);
@@ -858,11 +880,10 @@ const sleepMs = (ms, sig) => new Promise((res, rej) => {
   if (sig) sig.addEventListener('abort', onAb, { once: true });
 });
 function relayUnreachableError(err) {
-  let host = 'the LIVIA proxy';
-  try { host = new URL(RELAY, location.href).host || host; } catch (_e) {}
+  const hosts = RELAYS.map((u) => { try { return new URL(u, location.href).host || u; } catch (_e) { return u; } }).join(' / ');
   const msg = err && err.message ? err.message : String(err || 'Failed to fetch');
-  if (err instanceof TypeError || /Failed to fetch|NetworkError|Load failed/i.test(msg)) {
-    return new Error(`could not reach ${host} (${msg}; your institutional network or firewall may block this proxy host)`);
+  if (isNetErr(err)) {
+    return new Error(`could not reach ${hosts} (${msg}; your institutional network or firewall may block these proxy hosts)`);
   }
   return err instanceof Error ? err : new Error(msg);
 }
@@ -927,20 +948,29 @@ async function archStream(url, init, expectLen, headMs, stallMs, onProg, onHeade
 async function archRange(ad, o, n, onRelay, onProg, extSig) {
   const direct = ad.hd ? HOMO_URL(ad.tar) : ad.tar ? HET_URL(ad.tar) : ARCH_URL(ad.chunk);
   const relayChunk = async (p, a, len, sig, report) => {
-    if (isRelayBlocked()) throw relayUnreachableError(new TypeError('Failed to fetch'));
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        return await archStream(`${RELAY}?afdbArchive=${p}&range=${a}-${a + len - 1}`, {}, len, 12000, 12000, report, null, sig);
-      } catch (e) {
-        if (sig && sig.aborted) throw e;
-        if (e instanceof TypeError || /Failed to fetch|NetworkError|Load failed/i.test(e && e.message || '')) {
-          relayBlockedUntil = Date.now() + 60000;
-          viaRelay = false;
-          throw relayUnreachableError(e);
+    const relays = activeRelays();
+    if (!relays.length) throw relayUnreachableError(new TypeError('Failed to fetch'));
+    let lastErr = null;
+    for (const base of relays) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const out = await archStream(`${base}?afdbArchive=${p}&range=${a}-${a + len - 1}`, {}, len, 12000, 12000, report, null, sig);
+          markRelayUp(base);
+          return out;
+        } catch (e) {
+          if (sig && sig.aborted) throw e;
+          lastErr = e;
+          const failHost = isNetErr(e) || /answered (403|429|5\d\d)/.test(e && e.message || '');
+          if (failHost) {
+            markRelayDown(base, 60000);
+            break;   // fail over immediately to backup relay
+          }
+          if (attempt === 1) markRelayDown(base, 30000);
         }
-        if (attempt === 1) throw e;
       }
     }
+    viaRelay = false;
+    throw relayUnreachableError(lastErr || new TypeError('Failed to fetch'));
   };
   const readRelay = async (sig, report) => {
     if (isRelayBlocked()) throw relayUnreachableError(new TypeError('Failed to fetch'));
@@ -1067,29 +1097,38 @@ function predReader(sp, extSig) {   // byte ranges of one tar through the proxy,
   const get = async (o, n, min = 0) => {
     for (const c of chunks) if (o >= c.o && o + n <= c.o + c.b.length) return c.b.subarray(o - c.o, o - c.o + n);
     const m = Math.max(n, min);
-    for (let attempt = 0; attempt < 2; attempt++) {
-      if (extSig && extSig.aborted) throw new DOMException('cancelled', 'AbortError');
-      const ac = new AbortController();
-      const onExt = () => ac.abort();
-      if (extSig) extSig.addEventListener('abort', onExt, { once: true });
-      const tid = setTimeout(() => ac.abort(new DOMException('no answer', 'TimeoutError')), 15000);
-      try {
-        const r = await fetch(`${RELAY}?predictome=${tar}&range=${o}-${o + m - 1}`, { signal: ac.signal });
-        if (r.status !== 206) throw new Error(`the proxy answered ${r.status}`);
-        const b = new Uint8Array(await r.arrayBuffer()); if (b.length < n) throw new Error('short read');
-        reads++; bytes += b.length; chunks.push({ o, b }); return b.subarray(0, n);
-      } catch (e) {
-        if (extSig && extSig.aborted) throw e;
-        if (e instanceof TypeError || /Failed to fetch|NetworkError|Load failed/i.test(e && e.message || '')) {
-          relayBlockedUntil = Date.now() + 60000;
-          throw relayUnreachableError(e);
+    const relays = activeRelays();
+    const targets = relays.length ? relays : [RELAYS[relayIdx % RELAYS.length]];
+    let lastErr = null;
+    for (const base of targets) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (extSig && extSig.aborted) throw new DOMException('cancelled', 'AbortError');
+        const ac = new AbortController();
+        const onExt = () => ac.abort();
+        if (extSig) extSig.addEventListener('abort', onExt, { once: true });
+        const tid = setTimeout(() => ac.abort(new DOMException('no answer', 'TimeoutError')), 15000);
+        try {
+          const r = await fetch(`${base}?predictome=${tar}&range=${o}-${o + m - 1}`, { signal: ac.signal });
+          if (r.status !== 206) throw new Error(`the proxy answered ${r.status}`);
+          const b = new Uint8Array(await r.arrayBuffer()); if (b.length < n) throw new Error('short read');
+          markRelayUp(base);
+          reads++; bytes += b.length; chunks.push({ o, b }); return b.subarray(0, n);
+        } catch (e) {
+          if (extSig && extSig.aborted) throw e;
+          lastErr = e;
+          const failHost = isNetErr(e) || /answered (403|429|5\d\d)/.test(e && e.message || '');
+          if (failHost) {
+            markRelayDown(base, 60000);
+            break;   // fail over immediately to backup relay
+          }
+          if (attempt === 1) markRelayDown(base, 30000);
+        } finally {
+          clearTimeout(tid);
+          if (extSig) extSig.removeEventListener('abort', onExt);
         }
-        if (attempt === 1) throw e;
-      } finally {
-        clearTimeout(tid);
-        if (extSig) extSig.removeEventListener('abort', onExt);
       }
     }
+    throw relayUnreachableError(lastErr || new TypeError('Failed to fetch'));
   };
   const member = async (p) => {   // the member whose first header is at p: { name, key, a3m, start, end }
     let h = predHdr(await get(p, 512, min)); if (!h) return null;
