@@ -845,9 +845,27 @@ function structLink(host, x, cls, text = 'Open in LIVIA ↗') {
 // Keep-Alive socket on hover/focus (with an 8 s timeout and 15 s freshness window), and
 // archRange() hedges with HTTP/2 parallel-chunked requests (up to 12 streams of ~400 KB) via
 // the Cloudflare relay if direct headers do not arrive quickly; whichever finishes first wins.
-const RELAY = DEV ? 'http://localhost:8787/' : 'https://livia-proxy.flyark.workers.dev/';
-let viaRelay = false, ebiWarmAt = 0, ebiWarming = false;
+const RELAY = (window.LIVIA_CONFIG && window.LIVIA_CONFIG.proxy)
+  ? window.LIVIA_CONFIG.proxy.replace(/\/?$/, '/')
+  : (DEV ? 'http://localhost:8787/' : 'https://livia-proxy.flyark.workers.dev/');
+let viaRelay = false, ebiWarmAt = 0, ebiWarming = false, relayBlockedUntil = 0;
 const isEbiWarm = () => Date.now() - ebiWarmAt < 15000;
+const isRelayBlocked = () => Date.now() < relayBlockedUntil;
+const sleepMs = (ms, sig) => new Promise((res, rej) => {
+  if (sig && sig.aborted) { rej(sig.reason || new DOMException('aborted', 'AbortError')); return; }
+  const tid = setTimeout(() => { if (sig) sig.removeEventListener('abort', onAb); res(); }, ms);
+  const onAb = () => { clearTimeout(tid); rej(sig.reason || new DOMException('aborted', 'AbortError')); };
+  if (sig) sig.addEventListener('abort', onAb, { once: true });
+});
+function relayUnreachableError(err) {
+  let host = 'the LIVIA proxy';
+  try { host = new URL(RELAY, location.href).host || host; } catch (_e) {}
+  const msg = err && err.message ? err.message : String(err || 'Failed to fetch');
+  if (err instanceof TypeError || /Failed to fetch|NetworkError|Load failed/i.test(msg)) {
+    return new Error(`could not reach ${host} (${msg}; your institutional network or firewall may block *.workers.dev domains)`);
+  }
+  return err instanceof Error ? err : new Error(msg);
+}
 function warmEbi() {
   if (Date.now() - ebiWarmAt < 12000 || ebiWarming) return;
   ebiWarming = true;
@@ -909,15 +927,23 @@ async function archStream(url, init, expectLen, headMs, stallMs, onProg, onHeade
 async function archRange(ad, o, n, onRelay, onProg, extSig) {
   const direct = ad.hd ? HOMO_URL(ad.tar) : ad.tar ? HET_URL(ad.tar) : ARCH_URL(ad.chunk);
   const relayChunk = async (p, a, len, sig, report) => {
+    if (isRelayBlocked()) throw relayUnreachableError(new TypeError('Failed to fetch'));
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         return await archStream(`${RELAY}?afdbArchive=${p}&range=${a}-${a + len - 1}`, {}, len, 12000, 12000, report, null, sig);
       } catch (e) {
-        if (attempt === 1 || (sig && sig.aborted)) throw e;
+        if (sig && sig.aborted) throw e;
+        if (e instanceof TypeError || /Failed to fetch|NetworkError|Load failed/i.test(e && e.message || '')) {
+          relayBlockedUntil = Date.now() + 60000;
+          viaRelay = false;
+          throw relayUnreachableError(e);
+        }
+        if (attempt === 1) throw e;
       }
     }
   };
   const readRelay = async (sig, report) => {
+    if (isRelayBlocked()) throw relayUnreachableError(new TypeError('Failed to fetch'));
     const p = encodeURIComponent(archPath(ad));
     if (n <= 262144) {
       return relayChunk(p, o, n, sig, report);
@@ -934,12 +960,26 @@ async function archRange(ad, o, n, onRelay, onProg, extSig) {
     for (const part of parts) { out.set(part, pos); pos += part.length; }
     return out;
   };
-  const readDirect = (sig, onHdr, report) => archStream(direct, { headers: { Range: `bytes=${o}-${o + n - 1}` } }, n, 18000, 10000, report, onHdr, sig);
-  if (viaRelay) {
+  // ftp.ebi.ac.uk:443 intermittently drops/refuses fresh TCP connections (~15-25%), then succeeds on immediate retry;
+  // retry direct HTTPS up to 3 times with short backoff so AFDB archives work even when the relay is blocked.
+  const readDirect = async (sig, onHdr, report) => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const headMs = attempt === 0 ? 8000 : 14000;
+      try {
+        return await archStream(direct, { headers: { Range: `bytes=${o}-${o + n - 1}` } }, n, headMs, 12000, report, onHdr, sig);
+      } catch (e) {
+        if (sig && sig.aborted) throw e;
+        if (attempt === 2) throw e;
+        await sleepMs(attempt === 0 ? 250 : 700, sig);
+      }
+    }
+  };
+  if (viaRelay && !isRelayBlocked()) {
     try { return await readRelay(extSig, onProg); }
     catch (e) {
       if (extSig && extSig.aborted) throw e;
-      const b = await readDirect(extSig, null, onProg); ebiWarmAt = Date.now(); viaRelay = false; return b;
+      viaRelay = false;
+      const b = await readDirect(extSig, null, onProg); ebiWarmAt = Date.now(); return b;
     }
   }
   const cDirect = new AbortController(), cRelay = new AbortController();
@@ -957,42 +997,44 @@ async function archRange(ad, o, n, onRelay, onProg, extSig) {
   const onDirectProg = (d) => { directGot = Math.max(0, directGot + d); syncProg(); };
   const onRelayProg = (d) => { relayGot = Math.max(0, relayGot + d); syncProg(); };
   return new Promise((resolve, reject) => {
-    let settled = false, failed = 0, launched = 1, lastErr = null;
+    let settled = false, failed = 0, launched = 1, directErr = null, relayErr = null;
     const cleanup = () => { clearTimeout(hedgeTid); if (extSig) extSig.removeEventListener('abort', onExt); };
     const win = (buf, usedRelay) => {
       if (settled) return;
       settled = true;
       cleanup();
       if (onProg && reported < n) { onProg(n - reported); reported = n; }
-      if (usedRelay) cDirect.abort(); else { ebiWarmAt = Date.now(); cRelay.abort(); }
+      if (usedRelay) cDirect.abort(); else { ebiWarmAt = Date.now(); viaRelay = false; cRelay.abort(); }
       resolve(buf);
     };
-    const lose = (e) => {
-      lastErr = e;
+    const lose = (e, fromRelay) => {
+      if (fromRelay) relayErr = e; else directErr = e;
       failed++;
       if (extSig && extSig.aborted) {
         if (!settled) { settled = true; cleanup(); reject(e); }
         return;
       }
       if (!settled && failed >= launched) {
-        if (launched === 1) {
+        if (launched === 1 && !isRelayBlocked()) {
           clearTimeout(hedgeTid);
           startRelay();
         } else {
           settled = true;
           cleanup();
-          reject(lastErr);
+          reject(directErr || relayErr);
         }
       }
     };
     const startRelay = () => {
-      if (settled || launched > 1) return;
+      if (settled || launched > 1 || isRelayBlocked()) return;
       launched = 2;
       if (onRelay) onRelay();
-      readRelay(cRelay.signal, onRelayProg).then((b) => { viaRelay = !directHdr; win(b, true); }, lose);
+      readRelay(cRelay.signal, onRelayProg).then((b) => { viaRelay = !directHdr; win(b, true); }, (e) => lose(e, true));
     };
-    hedgeTid = setTimeout(() => { if (!directHdr && !settled) startRelay(); }, isEbiWarm() ? 2500 : 1200);
-    readDirect(cDirect.signal, () => { directHdr = true; ebiWarmAt = Date.now(); clearTimeout(hedgeTid); }, onDirectProg).then((b) => win(b, false), lose);
+    if (!isRelayBlocked()) {
+      hedgeTid = setTimeout(() => { if (!directHdr && !settled) startRelay(); }, isEbiWarm() ? 2500 : 1800);
+    }
+    readDirect(cDirect.signal, () => { directHdr = true; ebiWarmAt = Date.now(); clearTimeout(hedgeTid); }, onDirectProg).then((b) => win(b, false), (e) => lose(e, false));
   });
 }
 // The Human Predictome archive (registry archive: { kind: 'predictome', order, label }): the lab's 100 tars on AWS S3 (about 40 GB
@@ -1037,7 +1079,12 @@ function predReader(sp, extSig) {   // byte ranges of one tar through the proxy,
         const b = new Uint8Array(await r.arrayBuffer()); if (b.length < n) throw new Error('short read');
         reads++; bytes += b.length; chunks.push({ o, b }); return b.subarray(0, n);
       } catch (e) {
-        if (attempt === 1 || (extSig && extSig.aborted)) throw e;
+        if (extSig && extSig.aborted) throw e;
+        if (e instanceof TypeError || /Failed to fetch|NetworkError|Load failed/i.test(e && e.message || '')) {
+          relayBlockedUntil = Date.now() + 60000;
+          throw relayUnreachableError(e);
+        }
+        if (attempt === 1) throw e;
       } finally {
         clearTimeout(tid);
         if (extSig) extSig.removeEventListener('abort', onExt);
@@ -1060,9 +1107,11 @@ function predReader(sp, extSig) {   // byte ranges of one tar through the proxy,
 async function predLocate(ar, name, extSig) {   // { sp, off, len, rd } of the pair's six PAE and model files, else null
   const [a, b] = name.split('___'); if (!a || !b) return null;
   if (ar.addr) {   // an exact address table (registry archive.addr: <addr><xx>.json, {"A_HUMAN__B_HUMAN": [split, offset, length]}), when one is registered
-    const x = a.replace(/_HUMAN$/, ''), xx = (x.length >= 2 ? x.slice(-2).toLowerCase() : '_').replace(/[^a-z0-9_-]/g, '_');
-    const v = (await predJson(new URL(`${ar.addr}${xx}.json`, location.href).href))[`${a}__${b}`];
-    if (v) return { sp: v[0], off: v[1], len: v[2], rd: predReader(v[0], extSig) };
+    const shardOf = (p) => { const x = p.replace(/_HUMAN$/, ''); return (x.length >= 2 ? x.slice(-2).toLowerCase() : '_').replace(/[^a-z0-9_-]/g, '_'); };
+    for (const [p1, p2] of [[a, b], [b, a]]) {
+      const v = (await predJson(new URL(`${ar.addr}${shardOf(p1)}.json`, location.href).href))[`${p1}__${p2}`];
+      if (v) return { sp: v[0], off: v[1], len: v[2], rd: predReader(v[0], extSig) };
+    }
   }
   const pl = await predPlace(ar, a, b); if (!pl) return null;
   const [sp, place] = pl, sz = (await predJson(predUrl(ar, '_splits.json')))[String(sp).padStart(2, '0')]; if (!sz) return null;
@@ -1160,7 +1209,7 @@ const ensureD3 = () => loadExtScript(
   ['https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js', 'https://unpkg.com/d3@7.9.0/dist/d3.min.js'],
   { integrity: 'sha384-CjloA8y00+1SDAUkjs099PVfnY2KmDC2BZnws9kh8D/lX1s46w6EPhpXdqMfjK6i', global: 'd3', errMsg: 'D3 did not load.' }
 );
-const ensureAlign = () => loadExtScript(['align.js?v=20261002a'], { global: 'ALIGN', errMsg: 'Sequence aligner did not load.' });
+const ensureAlign = () => loadExtScript(['align.js?v=20261208a'], { global: 'ALIGN', errMsg: 'Sequence aligner did not load.' });
 const xzLib = () => loadExtScript(
   ['https://cdn.jsdelivr.net/npm/xz-decompress@0.2.3/dist/package/xz-decompress.min.js', 'https://unpkg.com/xz-decompress@0.2.3/dist/package/xz-decompress.min.js'],
   { integrity: 'sha384-ccyeFLrDHmVAeuO+vLf7OJ5oOSIDDkEA6uRyFSxnxR4mkGlyB0Gozj7Co3coiUHn', global: 'xz-decompress', errMsg: 'the xz decoder did not load' }
@@ -6718,7 +6767,7 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
   { const wantRk = Math.max(0, parseInt(hqP.get('rank'), 10) || 0), rkIdx = wantRk >= 1 ? rowsP.findIndex((p) => (!consSet.has(p) || consOnly) && tRank(p) === wantRk) : -1;
     pick(rkIdx >= 0 ? rkIdx : rowsP.indexOf(best)); }
   pairRefs(sp, P, O, () => stale(gen)).catch(() => {}).then(() => { if (!stale(gen)) { pairSources(sp, P, O, part, consOnly); mountSections(); } });   // Prediction sources under the BioGRID card, or where it would sit
-  { const hasFp = !!fpBest(B, part), none = () => { if (!hasFp && part.bm && !$('#pair-struct').childElementCount) { const ar = archOf(sp.dsIds[part.bm.di]), an = ar && ((B.runs.get(part.bm.run) || {}).name || ''); $('#pair-struct').innerHTML = an && an.includes('___') && predPass(part.preds, part.bm.run) ? predLink(ar, sp.dsIds[part.bm.di], an, 'btn primary', 'Open in LIVIA ↗') : `<span class="muted no3d" title="${esc(why3d(B, part.bm.run))}">${isFpPending(B, part.bm.run) ? '3D pending (FlyPredictome update)' : 'no structure in LIVIA'}</span>`; } };   // the best FlyPredictome run that opens, else the AFDB model, else why neither
+  { const hasFp = !!fpBest(B, part), none = () => { if (!hasFp && part.bm && !$('#pair-struct').childElementCount) { const pm = predPick(sp, B, part.preds, part.bm), ar = pm && archOf(sp.dsIds[pm.di]), an = ar && ((B.runs.get(pm.run) || {}).name || ''); $('#pair-struct').innerHTML = pm && an && an.includes('___') ? predLink(ar, sp.dsIds[pm.di], an, 'btn primary', 'Open in LIVIA ↗') : `<span class="muted no3d" title="${esc(why3d(B, part.bm.run))}">${isFpPending(B, part.bm.run) ? '3D pending (FlyPredictome update)' : 'no structure in LIVIA'}</span>`; } };   // the best FlyPredictome run that opens, else the AFDB model, else the archive run, else why none
     if (sp.viruses || (sp.reg && sp.reg.structs)) { const R2 = sp.byKey.get(O.key); pairStruct(sp, P.i, R2 ? R2.i : null).then((x) => { if (stale(gen)) return; structLink($('#pair-struct'), x, hasFp ? 'btn' : 'btn primary', hasFp ? 'AFDB model ↗' : 'Open in LIVIA ↗'); none();
       app.querySelectorAll('.models .afdb3d').forEach((h) => { structLink(h, x, 'fp-open', 'LIVIA ↗'); if (!h.childElementCount) h.innerHTML = '<span class="muted" title="no AFDB model the Atlas indexes for this pair">–</span>'; }); }); } else none(); }   // a virus pair: its model in LIVIA
   let rsz; window.onresize = () => { clearTimeout(rsz); rsz = setTimeout(() => { const f = $('#iface'); if (f && f._redraw) f._redraw(); }, 150); };

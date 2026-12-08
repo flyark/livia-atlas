@@ -5,7 +5,7 @@
 //   map[i]      (0-based residue of a) → 1-based residue of b, or null; aligned: residues of a with a partner;
 //   identity    identical / aligned; cols: the alignment as [[ia|null, ib|null], …] (0-based);
 //   ident(i, w) share of identical pairs among the residues of a within ±w of i that are aligned (0 when none).
-const ALIGN = (() => {
+var ALIGN = (globalThis.ALIGN = (() => {
   const AA = 'ARNDCQEGHILKMFPSTWYV';
   const B62 = [   // BLOSUM62, rows and columns in the order of AA
     [4, -1, -2, -2, 0, -1, -1, 0, -2, -1, -1, -1, -1, -2, -1, 1, 0, -3, -2, 0], [-1, 5, 0, -2, -3, 1, 0, -2, 0, -3, -2, 2, -1, -3, -2, -1, -1, -3, -2, -3],
@@ -59,5 +59,5 @@ const ALIGN = (() => {
     return { map, score, identity: aligned ? identical / aligned : 0, aligned, cols, ident };
   }
   return { align, sub };
-})();
+})());
 if (typeof module !== 'undefined') module.exports = ALIGN;
