@@ -847,7 +847,7 @@ function structLink(host, x, cls, text = 'Open in LIVIA ↗') {
 // the Cloudflare relay if direct headers do not arrive quickly; whichever finishes first wins.
 const RELAY = (window.LIVIA_CONFIG && window.LIVIA_CONFIG.proxy)
   ? window.LIVIA_CONFIG.proxy.replace(/\/?$/, '/')
-  : (DEV ? 'http://localhost:8787/' : 'https://livia-proxy.flyark.workers.dev/');
+  : (DEV ? 'http://localhost:8787/' : 'https://livia-proxy.pages.dev/');
 let viaRelay = false, ebiWarmAt = 0, ebiWarming = false, relayBlockedUntil = 0;
 const isEbiWarm = () => Date.now() - ebiWarmAt < 15000;
 const isRelayBlocked = () => Date.now() < relayBlockedUntil;
@@ -862,7 +862,7 @@ function relayUnreachableError(err) {
   try { host = new URL(RELAY, location.href).host || host; } catch (_e) {}
   const msg = err && err.message ? err.message : String(err || 'Failed to fetch');
   if (err instanceof TypeError || /Failed to fetch|NetworkError|Load failed/i.test(msg)) {
-    return new Error(`could not reach ${host} (${msg}; your institutional network or firewall may block *.workers.dev domains)`);
+    return new Error(`could not reach ${host} (${msg}; your institutional network or firewall may block this proxy host)`);
   }
   return err instanceof Error ? err : new Error(msg);
 }
