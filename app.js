@@ -5812,10 +5812,12 @@ const fpSetmap = () => (FPSET ||= fetch('data/screens/flypredictome/setmap.tsv')
   return (FPMAP = new Map(L.map((l) => l.split('\t')).filter((f) => f[si]).map((f) => [+f[bi], f[si].trim()]))); }).catch(() => null));
 // Screens FlyPredictome shows through its ortholog search: each a setmap.tsv (set, then the run's first name and its second names in
 // that SET: columns kinase/tfs or a/bs), opened in LIVIA's ortholog page with the screen's taxon pair. Add a screen here and its file.
-const ORTHO_DS = { 'human-kinase-tf': '9606/9606', 'human-kinase-kinase': '9606/9606', 'zebrafish-kinase-kinase': '7955/7955', 'worm-kinase-kinase': '6239/6239', 'yeast-kinase-kinase': '4932/4932' }, OSET = new Map(), OMAP = new Map();
+const ORTHO_DS = { 'human-kinase-tf': '9606/9606', 'human-kinase-kinase': '9606/9606', 'zebrafish-kinase-kinase': '7955/7955', 'worm-kinase-kinase': '6239/6239', 'yeast-kinase-kinase': '4932/4932', 'tick-copper': '6945/6945', 'tick-dxna': '6945/6945', 'tick-fdr5': '6945/6945' }, OSET = new Map(), OMAP = new Map();
 const oSetmap = (ds) => { if (!OSET.has(ds)) OSET.set(ds, fetch(`data/screens/${ds}/setmap.tsv`).then((r) => (r.ok ? r.text() : '')).then((t) => {
-  const L = t.trim().split('\n').filter(Boolean); if (!L.length) return null; const h = L.shift().split('\t'), si = h.indexOf('set'), ai = Math.max(h.indexOf('kinase'), h.indexOf('a')), bi = Math.max(h.indexOf('tfs'), h.indexOf('bs')); if (si < 0 || ai < 0 || bi < 0) return null;
-  const m = OMAP.get(ds) || new Map(); for (const l of L) { const f = l.split('\t'), set = (f[si] || '').trim(), a = f[ai]; if (!set || !a) continue; for (const b of (f[bi] || '').trim().split(',')) if (b) m.set(a + '___' + b, set); }
+  const L = t.trim().split('\n').filter(Boolean); if (!L.length) return null; const h = L.shift().split('\t'), si = h.indexOf('set'), ai = Math.max(h.indexOf('kinase'), h.indexOf('a')), bi = Math.max(h.indexOf('tfs'), h.indexOf('bs'), h.indexOf('b')), fai = h.indexOf('fpa'), fbi = h.indexOf('fpb'); if (si < 0 || ai < 0 || bi < 0) return null;
+  const m = OMAP.get(ds) || new Map(); for (const l of L) { const f = l.split('\t'), set = (f[si] || '').trim(), a = f[ai]; if (!set || !a) continue;
+    if (fai >= 0 && fbi >= 0) { const b = (f[bi] || '').trim(), fpa = (f[fai] || '').trim(), fpb = (f[fbi] || '').trim(); if (b && fpa && fpb) { const v = [set, fpa, fpb]; m.set(a + '___' + b, v); m.set(b + '___' + a, v); } continue; }
+    for (const b of (f[bi] || '').trim().split(',')) if (b) m.set(a + '___' + b, set); }
   OMAP.set(ds, m); return m; }).catch(() => null)); return OSET.get(ds); };
 // A large map is read in shards (files.setmapShards, build/setmap_shards.py): setmap/<xx>.tsv holds each run (a, b, set) under
 // both of its names, xx as for the offsets shards. Every run on a page includes the page's protein, so the fewest shards that
@@ -5841,7 +5843,10 @@ const linkMaps = async (sp, B) => {   // the SET maps a page's runs need: FlyPre
 const FP_DETAILS = 'https://www.flyrnai.org/tools/fly_predictome/web/';
 const fpUrl0 = (B, rid) => { const ru = B && B.runs && B.runs.get(rid); if (!ru || !ru.name) return ''; const at = ru.name.indexOf('___'); if (at < 0) return '';
   const a = encodeURIComponent(ru.name.slice(0, at)), b = encodeURIComponent(ru.name.slice(at + 3));
-  if (ORTHO_DS[ru.ds]) { const ks = (B && B.oSet && B.oSet.get(ru.ds)) || OMAP.get(ru.ds), set = ks && ks.get(ru.name); return set ? `${LIVIA}ortholog_predictome.html?url=${FP_DETAILS}famdb_details_all/${a}/${b}/${encodeURIComponent(set)}/${ORTHO_DS[ru.ds]}/` : ''; }
+  if (ORTHO_DS[ru.ds]) { const ks = (B && B.oSet && B.oSet.get(ru.ds)) || OMAP.get(ru.ds), hit = ks && ks.get(ru.name);
+    if (!hit) return '';
+    const [set, fa, fb] = Array.isArray(hit) ? hit : [hit, ru.name.slice(0, at), ru.name.slice(at + 3)];
+    return `${LIVIA}ortholog_predictome.html?url=${FP_DETAILS}famdb_details_all/${encodeURIComponent(fa)}/${encodeURIComponent(fb)}/${encodeURIComponent(set)}/${ORTHO_DS[ru.ds]}/`; }
   const fs = (B && B.fpSet) || FPMAP; if (ru.ds !== 'flypredictome' || !fs || ru.batch == null) return '';
   const set = fs.get(ru.batch); return set ? `${LIVIA}flypredictome.html?url=${FP_DETAILS}famdb_details/${a}/${b}/${encodeURIComponent(set)}/` : ''; };
 // The run's lis.py scores ride along in the link's hash (#atlas=…, never sent to a server), so LIVIA shows them instead of
