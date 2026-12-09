@@ -1,0 +1,74 @@
+{
+ "format": "livia-atlas-species/1",
+ "id": "ixodes-scapularis",
+ "species": {
+  "name": "Ixodes scapularis",
+  "taxon": 6945
+ },
+ "datasets": [
+  {
+   "id": "tick-copper",
+   "short": "Tick copper screen",
+   "title": "Ixodes scapularis copper CRISPR screen interaction screen",
+   "citation": "Mohr SE, Kim AR, Perrimon N. Ixodes scapularis CRISPR screen protein interaction predictions (unpublished; publicly released via LIVIA Atlas).",
+   "url": "",
+   "counts": {
+    "proteins": 49,
+    "pairs": 1176,
+    "predictions": 5880,
+    "runs": 1176,
+    "pairsFpr10": 112,
+    "pairsFpr5": 53,
+    "pairsFpr1": 2
+   }
+  },
+  {
+   "id": "tick-dxna",
+   "short": "Tick DxnA screen",
+   "title": "Ixodes scapularis DxnA CRISPR screen interaction screen",
+   "citation": "Mohr SE, Kim AR, Perrimon N. Ixodes scapularis CRISPR screen protein interaction predictions (unpublished; publicly released via LIVIA Atlas).",
+   "url": "",
+   "counts": {
+    "proteins": 49,
+    "pairs": 1176,
+    "predictions": 5880,
+    "runs": 1176,
+    "pairsFpr10": 76,
+    "pairsFpr5": 43,
+    "pairsFpr1": 3
+   }
+  },
+  {
+   "id": "tick-fdr5",
+   "short": "Tick FDR5 screen",
+   "title": "Ixodes scapularis LOC115316503 vs FDR5 screen candidates",
+   "citation": "Mohr SE, Kim AR, Perrimon N. Ixodes scapularis CRISPR screen protein interaction predictions (unpublished; publicly released via LIVIA Atlas).",
+   "url": "",
+   "counts": {
+    "proteins": 171,
+    "pairs": 170,
+    "predictions": 850,
+    "runs": 170,
+    "pairsFpr10": 8,
+    "pairsFpr5": 6,
+    "pairsFpr1": 0
+   }
+  }
+ ],
+ "counts": {
+  "proteins": 268,
+  "pairs": 2522,
+  "predictions": 12610,
+  "runs": 2522,
+  "pairsFpr10": 196,
+  "pairsFpr5": 102,
+  "pairsFpr1": 5,
+  "pairsInSeveral": 0,
+  "pairsTested": 2522
+ },
+ "files": {
+  "proteins": "proteins.json",
+  "edges": "edges.tsv",
+  "tested": "tested.bin"
+ }
+}

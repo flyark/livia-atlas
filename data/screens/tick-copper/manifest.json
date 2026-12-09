@@ -1,0 +1,53 @@
+{
+ "format": "livia-atlas/1",
+ "id": "tick-copper",
+ "title": "Ixodes scapularis copper CRISPR screen interaction screen",
+ "short": "Tick copper screen",
+ "speciesId": "ixodes-scapularis",
+ "species": {
+  "name": "Ixodes scapularis",
+  "taxon": 6945
+ },
+ "ids": "UniProt accession (Ixodes scapularis, NCBI taxon 6945). Source ids were NCBI Gene IDs (e.g. 8023152, 115316503); every protein record carries its NCBI Gene ID, gene symbol, and aliases in syn so searching by UniProt accession, NCBI Gene ID, or gene symbol finds it.",
+ "source": {
+  "name": "Perrimon lab / DRSC (Stephanie Mohr & Ah-Ram Kim), Harvard Medical School",
+  "citation": "Mohr SE, Kim AR, Perrimon N. Ixodes scapularis CRISPR screen protein interaction predictions (unpublished; publicly released via LIVIA Atlas).",
+  "short": "Mohr, Kim & Perrimon (DRSC)",
+  "method": "ColabFold 1.5.5 / AlphaFold-Multimer (alphafold2_multimer_v3), 5 models per pair, 5 recycles, no templates, mmseqs2_uniref_env MSAs, 1 seed, no dropout. All five models are served.",
+  "licenseNote": "Publicly released for open community access by the Perrimon lab / DRSC (Harvard Medical School).",
+  "selection": "All pairwise heterodimers among 49 candidate proteins from the Ixodes scapularis copper CRISPR screen (49 x 48 / 2 = 1,176 pairs; homodimers were not folded)."
+ },
+ "analysis": {
+  "tool": "lis.py (AFM-LIS)",
+  "paeCutoff": 12,
+  "cbCutoff": 8,
+  "inclusive": true,
+  "cutoffs": {
+   "iLIS": {
+    "fpr10": 0.223,
+    "fpr5": 0.339,
+    "fpr1": 0.551
+   }
+  },
+  "idResolution": "Identity is resolved by EXACT SEQUENCE against UniProt Ixodes scapularis (NCBI taxon 6945, canonical + isoforms) after uppercasing the lowercase input FASTAs. Across all 11 source folders of the three tick CRISPR screens, all 268 source NCBI Gene IDs map 1-to-1 onto 268 unique UniProt accessions (0 mismatches, 0 merges, 0 homodimer collapses). Multi-hit UniProt ties (7 proteins) were broken by matching gene symbol / LOC<geneid> and entry quality. Every protein record retains its original NCBI Gene ID, LOC id, gene symbol, and aliases in syn.",
+  "emptyCells": "The LIpLDDT and cLIpLDDT columns are empty in 74.7% and 78.4% of rows, coinciding exactly with LIR==0 and cLIR==0 (verified with 0 mismatches across all 5,880 rows). structure_file is empty by Atlas convention. Every other column including model, ipSAE, actifpTM, and pDockQ/pDockQ2 is populated in every row, with zero literal \"nan\" strings."
+ },
+ "counts": {
+  "proteins": 49,
+  "pairs": 1176,
+  "predictions": 5880,
+  "runs": 1176,
+  "pairsFpr10": 112,
+  "pairsFpr5": 53,
+  "pairsFpr1": 2
+ },
+ "files": {
+  "proteins": "proteins.json",
+  "edges": "edges.tsv",
+  "sequences": "seqs.fasta",
+  "bundle": "b/{id}.zip",
+  "sequence": "s/{id}.fa"
+ },
+ "nameKey": "id",
+ "bundleBase": "https://www.flyrnai.org/livia-atlas/versions/v0.2.2-tick/tick-copper/"
+}
