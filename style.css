@@ -406,7 +406,8 @@ footer .wrap { padding-block: 22px; font-size: 13px; color: var(--ink-3); displa
 .models th.p { color: var(--partner-t); }
 .models tbody tr { cursor: pointer; }
 .models tbody tr.on td { background: var(--blue-soft); }
-#c-pt .pt th, #c-pt .pt td { padding: 7px 8px; }
+#c-pt .pt th, #c-pt .pt td { padding: 6px 6px; }
+#c-pt .pt th.sep-r, #c-pt .pt td.sep-r { padding-right: 12px; }
 .ctl-pair { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; }
 
 @media (max-width: 900px) { .seqpanels { grid-template-columns: 1fr; } }
