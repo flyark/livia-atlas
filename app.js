@@ -6688,8 +6688,16 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
     if (stale(gen)) return null;
     const toList = (v) => (Array.isArray(v) ? v : typeof v === 'string' && v ? [v] : []);
     if (keys) {
-      const hsA = toList(keys[P.key] || keys[P.acc]);
-      const hsB = toList(keys[O.key] || keys[O.acc]);
+      const di = sp.dsIds.indexOf(src.dsId);
+      const hashesFor = (R) => {
+        const out = new Set();
+        const add = (v) => { for (const h of toList(v)) out.add(h); };
+        add(keys[R.key]);
+        if (R.acc) add(keys[R.acc]);
+        for (const o of (R.occ || [])) if (di < 0 || o.di === di) add(keys[o.name]);
+        return [...out];
+      };
+      const hsA = hashesFor(P), hsB = hashesFor(O);
       for (const ha of hsA) {
         for (const hb of hsB) {
           const dec = await L2D.fetchPairByHashWithFallback(src.url, src.fallback, ha, hb).catch(() => null);
