@@ -9,7 +9,7 @@
  * UniProt accession, or by FlyBase gene for fly, whose bundles gather every construct of a gene), all in datasets.json. */
 
 const DEV = location.hostname === 'localhost' || location.hostname === '127.0.0.1';   // local preview: sibling ../LIVIA/ or :8000, screens from ../data/
-const LIVIA = DEV ? (location.pathname.startsWith('/livia-atlas/') ? new URL('../LIVIA/', location.href).href : 'http://localhost:8000/') : 'https://flyark.github.io/LIVIA/';
+const LIVIA = DEV ? (location.pathname.startsWith('/livia-atlas/') ? new URL('../LIVIA/', location.href).href : new URL('LIVIA/', location.href).href) : 'https://flyark.github.io/LIVIA/';
 const CUT = { 10: 0.223, 5: 0.339, 1: 0.551 };
 // Common names and abbreviations of viruses the taxonomy names otherwise: alias → taxonomy names (search, virus list filter)
 const VALIAS = (() => { const m = {}; for (const [name, xs] of Object.entries({
@@ -2852,6 +2852,7 @@ async function viewAbout() {
     ['Pfam 38.2 and InterPro', 'protein domains (precomputed Pfam tables, live InterPro lookups)', 'CC0', 'https://www.ebi.ac.uk/interpro/', 'ebi.ac.uk/interpro'],
     ['FlyBase (FB2026_03)', 'fly genes, symbols and synonyms', 'CC BY 4.0', 'https://flybase.org', 'flybase.org'],
     ['AlphaFold Protein Structure Database', 'single-chain models and pLDDT in the 3D view and plots', 'CC BY 4.0', 'https://alphafold.ebi.ac.uk', 'alphafold.ebi.ac.uk'],
+    ['AlphaFold Kinome (Basu et al. 2026)', 'predicted Ser/Thr kinase–phosphosite annotations (live AFDB API)', 'CC BY-NC 4.0', 'https://alphafold.ebi.ac.uk', 'alphafold.ebi.ac.uk'],
   ];
   app.innerHTML = `<div class="reading about"><div class="crumbs"><a href="#/">Atlas</a> / <a href="#/about">About</a></div><h1 class="sr-only">About the LIVIA Atlas</h1>
     <div class="card" style="margin-top:6px"><h2>What this is</h2>
@@ -3636,7 +3637,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
   if (P.status === 'revised') flags.push('<span class="flag">UniProt has since revised this sequence; positions follow the sequence the screen folded</span>');
   if (P.status === 'obsolete') flags.push('<span class="flag">UniProt has since retired this entry; the sequence is the one the screen folded</span>');
   const fbLink = /^FBgn\d{7}$/.test(P.key) ? `<a href="https://flybase.org/reports/${P.key}" target="_blank" rel="noopener">FlyBase ${P.key}</a>` : '';
-  const nav = [['c-partners', 'Overview'], ['c-sites', 'Binding sites'], ['c-freq', 'Frequency'], ['c-fp', 'Fingerprint'], ['c-info', 'Clusters'], ['c-3d', '3D structure'], ['c-res', 'Residues'], ['c-net', 'Network'], ['c-pt', 'Interactors'], ['c-orth', 'Orthologs'], ['c-para', 'Paralogs'], ['c-homo', 'Homodimer']];   // answers first (who, where, which share), then evidence, then tools
+  const nav = [['c-partners', 'Overview'], ['c-sites', 'Binding sites'], ['c-freq', 'Frequency'], ['c-fp', 'Fingerprint'], ['c-info', 'Clusters'], ['c-3d', '3D structure'], ['c-res', 'Residues'], ['c-net', 'Network'], ['c-pt', 'Interactors'], ['c-orth', 'Orthologs'], ['c-para', 'Paralogs'], ['c-homo', 'Homodimer'], ['c-afk', 'Phosphosites']];   // answers first (who, where, which share), then evidence, then tools
   const chips = '<div class="chips cl-chips" data-chips></div>';
   const xticks = '<label class="xt">x-ticks <input type="number" class="xticks" min="2" max="40" placeholder="auto"></label>';
   const fpStyle0 = hq0.get('fpst') === 'classic' ? 'classic' : 'cluster', rlab0 = hq0.get('rlab') !== '0';
@@ -3661,7 +3662,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     <div class="srcs scope isorow" id="isorow" hidden></div>
     <div class="setbar" id="setbar" hidden></div>
     <div class="exec-sum exec-strip" id="exec-sum"${sp.one ? '' : ' hidden'}>${sp.one ? caveatLine() : ''}</div>
-    <nav class="subnav" aria-label="Sections"><span class="subnav-ctx" id="subnav-ctx" title="Back to top"><b>${esc(P.gene)}</b><span class="ctx-sp">${esc(sp.reg.label)}</span><span class="ctx-tag" id="subnav-ctx-cl" hidden></span></span>${nav.map(([t, l]) => `<button data-t="${t}"${t === 'c-homo' ? ' hidden' : ''}>${l}</button>`).join('')}</nav>
+    <nav class="subnav" aria-label="Sections"><span class="subnav-ctx" id="subnav-ctx" title="Back to top"><b>${esc(P.gene)}</b><span class="ctx-sp">${esc(sp.reg.label)}</span><span class="ctx-tag" id="subnav-ctx-cl" hidden></span></span>${nav.map(([t, l]) => `<button data-t="${t}"${(t === 'c-homo' || t === 'c-afk') ? ' hidden' : ''}>${l}</button>`).join('')}</nav>
     <div class="card" id="c-iso" hidden></div>
     <div class="card" id="c-partners"><div class="card-head"><div><h2>Overview</h2></div>
         <div class="controls" style="margin:0"><label>Y <select id="sc-y"></select></label><label>X <select id="sc-x"></select></label>
@@ -3673,8 +3674,9 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
           <ol class="toplist" id="toplist"></ol>
           <div class="legend tl-key">${tierStrip()}${tipQ("Confidence tier: each score colored by its own metric's benchmarked AlphaFold-Multimer v2.3 heterodimer cutoffs (see About).")}</div>
           <div class="legend tl-key" id="tl-m3d" hidden></div></div></div></div>
-    <div class="card" id="c-sites"><div class="card-head"><div><h2>Predicted binding sites</h2><div class="muted" id="clip-sub">Loading the predictions…</div><div class="muted clip-yours" id="clip-yours"></div></div>
-        <div class="clip-ctl"><label class="ctl muted" title="a residue number, a residue range (10-19), a short sequence (ETLKKG) or a motif (LXXLL, [ST]P; every match): its sequence, domain, pLDDT and which models, partners and sites contact or include it; the link keeps it">Residue<input type="text" id="res-q" class="res-q" placeholder="10-19, 983 or motif" spellcheck="false" autocomplete="off" value="${esc(RESQ ? resLabel(RESV) : '')}"></label><div class="ctl"><span class="muted">iLIS cutoff</span><div class="seg" id="cut-seg" title="the cutoff of this card and of the frequency and fingerprint cards below it; kept in the link (other cards have their own)">${[10, 5, 1].map((f) => `<button data-f="${f}" class="${f === CUT0 ? 'on' : ''}">${tierName(f)} · ${CUT[f].toFixed(3)}</button>`).join('')}</div></div><label class="ctl muted" id="clip-cons-wrap" hidden title="Keep only partners passing the active iLIS cutoff in ≥2 models (filters out 1/5 single-seed noise in multi-model screens; excludes single-model AFDB pairs)"><input type="checkbox" id="clip-cons"${consOnly2 ? ' checked' : ''}> Consensus (≥2 models)</label></div></div>
+    <div class="card" id="c-sites"><div class="card-head"><div><h2>Predicted binding sites</h2><div class="muted" id="clip-sub">Loading the predictions…</div></div>
+        <div class="clip-ctl"><div class="ctl"><span class="muted">iLIS cutoff</span><div class="seg" id="cut-seg" title="the cutoff of this card and of the frequency and fingerprint cards below it; kept in the link (other cards have their own)">${[10, 5, 1].map((f) => `<button data-f="${f}" class="${f === CUT0 ? 'on' : ''}">${tierName(f)} · ${CUT[f].toFixed(3)}</button>`).join('')}</div></div></div></div>
+      <div class="clip-bar"><label class="ctl muted" title="a residue number, a residue range (10-19), a short sequence (ETLKKG) or a motif (LXXLL, [ST]P; every match): its sequence, domain, pLDDT and which models, partners and sites contact or include it; the link keeps it">Residue<input type="text" id="res-q" class="res-q" placeholder="10-19, 983 or motif" spellcheck="false" autocomplete="off" value="${esc(RESQ ? resLabel(RESV) : '')}"></label><label class="ctl muted" id="clip-cons-wrap" hidden title="Keep only partners passing the active iLIS cutoff in ≥2 models (filters out 1/5 single-seed noise in multi-model screens; excludes single-model AFDB pairs)"><input type="checkbox" id="clip-cons"${consOnly2 ? ' checked' : ''}> Consensus (≥2 models)</label><label class="ctl muted" id="sites-ps-wrap" hidden title="Overlay AlphaFold Kinome Ser/Thr phosphosites (CC BY-NC 4.0); click any pin to inspect candidate kinases"><input type="checkbox" id="sites-ps" checked> p-sites</label><div class="muted clip-yours" id="clip-yours"></div></div>
       <p class="sites-answer" id="sites-answer">Finding the binding sites…</p><p class="res-look" id="res-look" hidden></p>
       <div class="plot" id="sites-map"></div><div class="sites-foot"><span class="sites-bg" id="sites-bg"></span><span class="sites-more" id="sites-more" hidden></span></div><div class="dom-fold" hidden><button type="button" class="dom-fold-btn" aria-expanded="false">Domains</button><div class="domlegend" id="sites-domains"></div></div>
       <details class="how sites-note"><summary>How the sites are found</summary><p>LIVIA cLIP, run in your browser on the models shown, takes the residues of ${esc(P.gene)} that
@@ -3685,10 +3687,10 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
         show only that site on the page; the partners of each site are listed under Clusters. Type a residue number, a residue range (for example 10-19), a short sequence (for example <span id="res-eg">ETLKKG</span>; up to one mismatch per five residues) or a motif, which marks every match
         (X or . any residue, [ST] either residue, [^P] any residue but P, X(2,3) two to three residues, B for D or N, Z for E or Q, J for I or L; for example LXXLL, [ST]P or PX(2,3)P;
         PROSITE patterns work too) to see its sequence, domain, AlphaFold DB pLDDT and which models, partners and sites contact or include it; the link keeps it. The Residue boxes of the frequency and fingerprint cards mark the same residues there.</p></details><p class="note" id="clip-aside" hidden></p></div>
-    <div class="card" id="c-freq"><div class="card-head"><div><h2>Contact residue frequency</h2><div class="muted" id="freq-sub">${freqSubTxt(freqStyle0)}</div></div><div class="card-tools"><div class="ctl"><div class="seg fp-style freq-style" title="by cluster: each cluster over all models; all models: combined total only; classic: bars colored by the most frequent cluster">${[['cluster', 'by cluster'], ['total', 'all models'], ['classic', 'classic']].map(([m, l]) => `<button data-st="${m}"${m === freqStyle0 ? ' class="on"' : ''}>${l}</button>`).join('')}</div></div>${rlabBox}${resBox}${xticks}</div></div>
+    <div class="card" id="c-freq"><div class="card-head"><div><h2>Contact residue frequency</h2><div class="muted" id="freq-sub">${freqSubTxt(freqStyle0)}</div></div><div class="card-tools"><div class="ctl"><div class="seg fp-style freq-style" title="by cluster: each cluster over all models; all models: combined total only; classic: bars colored by the most frequent cluster">${[['cluster', 'by cluster'], ['total', 'all models'], ['classic', 'classic']].map(([m, l]) => `<button data-st="${m}"${m === freqStyle0 ? ' class="on"' : ''}>${l}</button>`).join('')}</div></div>${rlabBox}<label class="xt" id="freq-ps-wrap" hidden title="Overlay AlphaFold Kinome Ser/Thr phosphosites (CC BY-NC 4.0); click any pin to inspect candidate kinases"><input type="checkbox" id="freq-ps" checked> p-sites</label>${resBox}${xticks}</div></div>
       ${chips}<div class="plot" id="freq-wrap"></div><p class="sites-more" data-resmark hidden></p><div class="dom-fold" hidden><button type="button" class="dom-fold-btn" aria-expanded="false">Domains</button><div class="domlegend" id="freq-domains"></div></div><details class="how" id="hot-d" hidden><summary>Most contacted residues</summary><div class="hot" id="hot"></div></details></div>
     <div class="card" id="c-fp"><div class="card-head"><div><h2>Clustered interaction fingerprint</h2><div class="muted">one row per model, in dendrogram order · hover for the partner, click to open the pair</div></div><div class="card-tools">
-        <input type="search" id="fp-find" placeholder="Find partner" style="width:122px" aria-label="Find a partner in the fingerprint"><div class="ctl"><div class="seg fp-style" title="by cluster: each cluster in its own color; classic: one color for every contact">${[['cluster', 'by cluster'], ['classic', 'classic']].map(([m, l]) => `<button data-st="${m}"${m === fpStyle0 ? ' class="on"' : ''}>${l}</button>`).join('')}</div></div>${rlabBox}${resBox}${xticks}</div></div>
+        <input type="search" id="fp-find" placeholder="Find partner" style="width:122px" aria-label="Find a partner in the fingerprint"><div class="ctl"><div class="seg fp-style" title="by cluster: each cluster in its own color; classic: one color for every contact">${[['cluster', 'by cluster'], ['classic', 'classic']].map(([m, l]) => `<button data-st="${m}"${m === fpStyle0 ? ' class="on"' : ''}>${l}</button>`).join('')}</div></div>${rlabBox}<label class="xt" id="fp-ps-wrap" hidden title="Overlay AlphaFold Kinome Ser/Thr phosphosites (CC BY-NC 4.0) above the clustered fingerprint"><input type="checkbox" id="fp-ps"> p-sites</label>${resBox}${xticks}</div></div>
       ${chips}<div class="plot" id="fp-wrap"></div><p class="sites-more" id="fp-found" hidden></p><p class="sites-more" data-resmark hidden></p>
       <div class="legend" id="fp-legend"></div></div>
     <div class="card" id="c-info"><div class="card-head"><div><h2>Clusters</h2><div class="muted">the partners in each cluster, largest first; a partner with models in two clusters is listed under both</div></div></div><div class="clinfo" id="cluster-info"></div><div class="legend" id="info-kb" hidden></div></div>
@@ -3742,7 +3744,8 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
       <div class="controls" style="margin:0"><label class="ctl" title="also list the paralogs that few prediction methods call (the Alliance's low confidence)"><input type="checkbox" id="para-low"> low-confidence paralogs too</label><span class="ctl orth-show" title="what the plot draws besides the bars">Show <label><input type="checkbox" data-o="dom"> domains</label><label><input type="checkbox" data-o="id"> identity</label><label><input type="checkbox" data-o="pl"> pLDDT</label></span></div></div>
       <div id="para-body"></div></div>
     <div class="card" id="c-homo" hidden><div class="card-head"><div><h2>Homodimer</h2><div class="muted" id="homo-sub"></div></div><div class="controls" style="margin:0" id="homo-ctl"></div></div>
-      <div id="homo-body"></div></div>`;
+      <div id="homo-body"></div></div>
+    <div class="card" id="c-afk" hidden></div>`;
   { const bar = $('.subnav'); let cur = null, raf = 0;
     const spy = () => { raf = 0; if (!bar || !bar.isConnected) { window.removeEventListener('scroll', onScroll); return; }
       const phead = $('.phead');
@@ -4355,7 +4358,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     const want = !clustered() && V.mode === 'cluster' ? 'plddt' : clustered() && V.auto && S.mapOK ? 'cluster' : null;   // no clusters: show pLDDT until there are
     if (want) { V.auto = want === 'plddt'; V.mode = want; app.querySelectorAll('#cmode button').forEach((b) => b.classList.toggle('on', b.dataset.m === want)); }
     if (PALN.trk) drawOrth(PCFG); else { paraSites(); if (PALN.c) paraAlign(); }
-    renderChips(); renderSites(); drawFreq(); drawHeatmap(); renderClusterInfo(); recolor3D(); drawScatter(); drawTopList(); drawTable(); fillPartners(); if (NET) NET.recolor(); drawOrth().then(() => { for (const id of ORTH.open.keys()) orthShared(id); });
+    renderChips(); renderSites(); drawFreq(); drawHeatmap(); renderClusterInfo(); recolor3D(); drawScatter(); drawTopList(); drawTable(); fillPartners(); if (NET) NET.recolor(); if (typeof _afkProtCtrl !== 'undefined' && _afkProtCtrl) _afkProtCtrl.refreshClusters(); drawOrth().then(() => { for (const id of ORTH.open.keys()) orthShared(id); });
   }
   function renderChips() {
     app.querySelectorAll('[data-chips]').forEach((box) => {
@@ -4418,6 +4421,75 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
       return s ? { name: d.name, start: d.start, end: d.end, s, e, src: d.src } : null; }).filter((d) => d && d.e >= 1 && d.s <= L).sort((a, b) => a.s - b.s);
   }
 
+  let _afkSites = [], _afkByPos = new Map(), showPsSites = true, showPsFreq = true, showPsFp = false;
+  function jumpToAfkSite(pos) {
+    if (_afkProtCtrl && _afkProtCtrl.selectSite) _afkProtCtrl.selectSite(pos);
+    hover3D(pos);
+    const card = $('#c-afk');
+    if (card && !card.hidden) {
+      const topH = (document.querySelector('.top')?.offsetHeight || 56) + (document.querySelector('.subnav')?.offsetHeight || 42) + 14;
+      window.scrollTo({ top: card.getBoundingClientRect().top + window.scrollY - topH, behavior: 'auto' });
+    }
+  }
+  function drawPsTrack(g, L, xc, yTop, PSH, W, R, guideY0, guideY1, showGuides) {
+    const vis = _afkSites.filter((s) => s.pos >= 1 && s.pos <= L);
+    if (!vis.length) return;
+    if (showGuides && guideY1 > guideY0) {
+      const wantAll = vis.length <= 25;
+      g.save();
+      g.setLineDash([2, 2]);
+      g.lineWidth = 1;
+      g.globalAlpha = 0.16;
+      for (const s of vis) {
+        if (s.tier !== 'very high' && s.tier !== 'high' && (!wantAll || s.tier !== 'medium')) continue;
+        const x = xc(s.pos);
+        g.strokeStyle = s.col;
+        g.beginPath(); g.moveTo(x, guideY0); g.lineTo(x, guideY1); g.stroke();
+      }
+      g.restore();
+    }
+    const yBase = yTop + PSH - 4;
+    const maxEtd = Math.max(2.8, ...vis.map((s) => s.etd || 0));
+    g.fillStyle = '#E2E8F0';
+    g.fillRect(AXL, yBase, W - AXL - R, 1.5);
+    g.fillStyle = '#581C87';
+    g.font = '600 10px "IBM Plex Sans", system-ui, sans-serif';
+    g.textAlign = 'right';
+    g.textBaseline = 'middle';
+    g.fillText('p-sites', AXL - 6, yTop + PSH / 2);
+    if (R > AXR) {
+      g.fillStyle = '#5A697C';
+      g.font = '10px "IBM Plex Sans", system-ui, sans-serif';
+      g.textAlign = 'left';
+      g.fillText(`${vis.length} sites (AFK)`, W - R + 8, yTop + PSH / 2);
+    }
+    for (const s of vis) {
+      const x = xc(s.pos);
+      const h = 4 + Math.min(1, Math.max(0, (s.etd || 0) / maxEtd)) * (PSH - 10);
+      const yPin = yBase - h;
+      g.strokeStyle = s.col;
+      g.lineWidth = 1.2;
+      g.beginPath(); g.moveTo(x, yBase); g.lineTo(x, yPin); g.stroke();
+      const rad = (s.tier === 'very high' || s.tier === 'high') ? 3.1 : 2.3;
+      g.fillStyle = s.col;
+      g.beginPath(); g.arc(x, yPin, rad, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = '#FFFFFF';
+      g.lineWidth = 0.8;
+      g.stroke();
+    }
+  }
+  function hitPsSite(x, L, xc) {
+    let best = null, bestD = 6.5;
+    for (const s of _afkSites) {
+      if (s.pos < 1 || s.pos > L) continue;
+      const d = Math.abs(xc(s.pos) - x);
+      if (d < bestD || (d === bestD && best && (s.etd || 0) > (best.etd || 0))) { bestD = d; best = s; }
+    }
+    return best;
+  }
+  const psTipHtml = (s) => `<b>${esc(P.gene)} ${esc(s.res + s.pos)}</b> · AFK ETD@10 = ${Number(s.etd).toFixed(2)} (${esc(s.label)})<br><span style="color:#b9c6d6">click: inspect candidate kinases ↓</span>`;
+  const psInlineTip = (r) => { const s = _afkByPos.get(r); return s ? `<br><span style="color:${s.col}">●</span> p-site ${esc(s.res + s.pos)} · ETD ${Number(s.etd).toFixed(2)} (${esc(s.label)})` : ''; };
+
   function drawFreq() {
     const host = $('#freq-wrap'); if (!host) return;
     if (!clustered()) { emptyPlot(host, M ? 'Nothing to cluster at this cutoff.' : 'Clustering…'); $('#hot').innerHTML = ''; const fdl = $('#freq-domains'); if (fdl) { fdl.innerHTML = ''; const ff = fdl.closest('.dom-fold'); if (ff) ff.hidden = true; } resMarkNote('#c-freq'); return; }
@@ -4430,7 +4502,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     const W = host.clientWidth, R = fpAXR(W), bw = (W - AXL - R) / L, xOf = (r) => AXL + (r - 1) * bw, xc = (r) => xOf(r) + bw / 2;
     const doms = qDomains(L); doms.forEach((d, i) => { d.idx = i + 1; });
     const nL = doms.length ? lanes(doms, (d) => xOf(Math.max(1, d.s)), (d) => Math.max(xOf(Math.max(1, d.s)) + 2, xOf(Math.min(L, d.e) + 1))) : 0;
-    const DRH = 15, padT = 4 + nL * DRH + (nL ? 8 : 10), fH = 80, fBase = padT + fH;
+    const DRH = 15, PSH = (showPsFreq && _afkSites.length) ? 22 : 0, psY = 4 + nL * DRH + (nL ? 4 : 0), padT = psY + PSH + (PSH || nL ? 6 : 10), fH = 80, fBase = padT + fH;
     const pl = !!(S.plddt && S.mapOK), am = !!(S.am && S.mapOK);
     const pTop = fBase + 18, pH = 46, pBase = pl ? pTop + pH : fBase, aTop = pBase + 18, aH = 42, aBase = am ? aTop + aH : pBase, H = aBase + 26;
     const g = canvasCtx(cv, W, H);
@@ -4473,15 +4545,20 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     if (pl) { frame(pTop, pBase); hgrid(pTop, pBase); const yOf = (v) => pBase - v / 100 * pH; line((sr) => S.plddt.get('A:' + sr), yOf, plddtCol); yTicks([0, 50, 100], String, yOf); yLabel('pLDDT', pTop, pBase, '#2F6FA8'); }
     if (am) { frame(aTop, aBase); hgrid(aTop, aBase); const yOf = (v) => aBase - v * aH; line((sr) => S.am[sr], yOf, amCol); yTicks([0, 0.5, 1], (v) => v.toFixed(1), yOf); yLabel('AM path.', aTop, aBase, '#A33'); }
     markRes(g, L, xOf, padT, aBase, W, R);   // through the pLDDT and AlphaMissense rows too
+    if (PSH) drawPsTrack(g, L, xc, psY, PSH, W, R, padT, fBase, true);
     drawTicks(g, resTicks(L, W - AXL - R, xtWant()), aBase + 2, xc, W);
-    cv.onmousemove = (e) => { const b = cv.getBoundingClientRect(), r = Math.floor((e.clientX - b.left - AXL) / bw) + 1; if (r < 1 || r > L) { hover3D(0); return hideTip(); }
+    cv.onmousemove = (e) => { const b = cv.getBoundingClientRect(), px = e.clientX - b.left, my = e.clientY - b.top, r = Math.floor((px - AXL) / bw) + 1;
+      if (PSH && my >= psY && my < padT) { const s = hitPsSite(px, L, xc); if (s) { cv.style.cursor = 'pointer'; hover3D(s.pos); return showTip(psTipHtml(s), e.clientX, e.clientY); } }
+      cv.style.cursor = '';
+      if (r < 1 || r > L) { hover3D(0); return hideTip(); }
       hover3D(r);
-      const my = e.clientY - b.top, hd = my < padT - 4 && doms.find((d) => r >= d.s && r <= d.e && my >= 4 + d.lane * DRH && my <= 16 + d.lane * DRH);
+      const hd = my < psY && doms.find((d) => r >= d.s && r <= d.e && my >= 4 + d.lane * DRH && my <= 16 + d.lane * DRH);
       if (hd) return showTip(domTip(hd), e.clientX, e.clientY);   // a domain box: its name and span
       const cc = byC[r] || {}, parts = Object.keys(cc).map(Number).sort((a, z) => cc[z] - cc[a]).map((c) => `<span style="color:${clusterColor(c, k)}">●</span> ${clusterLabel(c, true)} ${cc[c]}`).join(' · ');
       const sr = toStruct(r), plv = pl && sr ? S.plddt.get('A:' + sr) : null, amv = am && sr ? S.am[sr] : null, dom = doms.filter((d) => r >= d.s && r <= d.e).map((d) => d.name).join(', ');
-      showTip(`<b>${qSeq[r - 1] || ''}${r}</b> · ${tot[r]} model${tot[r] === 1 ? '' : 's'}${parts ? '<br>' + parts : ''}${dom ? `<br>${esc(dom)}` : ''}${plv != null ? `<br>pLDDT ${plv.toFixed(0)}` : ''}${amv != null ? `${plv != null ? ' · ' : '<br>'}AM ${amv.toFixed(2)}` : ''}`, e.clientX, e.clientY); };
-    cv.onmouseleave = () => { hover3D(0); hideTip(); };
+      showTip(`<b>${qSeq[r - 1] || ''}${r}</b> · ${tot[r]} model${tot[r] === 1 ? '' : 's'}${parts ? '<br>' + parts : ''}${dom ? `<br>${esc(dom)}` : ''}${plv != null ? `<br>pLDDT ${plv.toFixed(0)}` : ''}${amv != null ? `${plv != null ? ' · ' : '<br>'}AM ${amv.toFixed(2)}` : ''}${psInlineTip(r)}`, e.clientX, e.clientY); };
+    cv.onmouseleave = () => { cv.style.cursor = ''; hover3D(0); hideTip(); };
+    cv.onclick = (e) => { if (!PSH) return; const b = cv.getBoundingClientRect(), my = e.clientY - b.top; if (my >= psY && my < padT) { const s = hitPsSite(e.clientX - b.left, L, xc); if (s) { hideTip(); jumpToAfkSite(s.pos); } } };
     { const fdl = $('#freq-domains'), dh = domLegend(doms); if (fdl) { fdl.innerHTML = dh; const ff = fdl.closest('.dom-fold'); if (ff) { ff.hidden = !dh; const sm = $('.dom-fold-btn', ff); if (sm) sm.textContent = `Domains (${doms.length})`; } } }
     const hot = range(L).filter((r) => tot[r]).sort((a, b) => tot[b] - tot[a]).slice(0, 12);
     $('#hot').innerHTML = hot.map((r) => `<span title="${tot[r]} model${plS(tot[r])}">${qSeq[r - 1] || ''}${r} · ${tot[r]}</span>`).join(''); $('#hot-d').hidden = !hot.length;   // folded under "Most contacted residues"; stays open across redraws
@@ -4499,10 +4576,10 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     if (!$('#heatmap', host)) host.innerHTML = '<canvas id="heatmap" role="img" aria-label="Contact residues of each model, one row per model, grouped by cluster"></canvas>';
     const cv = $('#heatmap', host), L = M.plen, k = M.k, all = allOn();
     const order = all ? M.order : M.order.filter((i) => ACTIVE.has(M.labels[i])), n = order.length || 1;
-    const W = host.clientWidth, rowsH = Math.min(204, Math.max(96, Math.round(n * 4.8))), H = rowsH + 26;   // the y axis is capped: many partners share the same height
+    const W = host.clientWidth, PSH = (showPsFp && _afkSites.length) ? 22 : 0, yOff = PSH, rowsH = Math.min(204, Math.max(96, Math.round(n * 4.8))), H = yOff + rowsH + 26;   // the y axis is capped: many partners share the same height
     const R = fpAXR(W), byCl = FPS.style === 'cluster', g = canvasCtx(cv, W, H), dpr = g.__dpr, bw = (W - AXL - R) / L, xOf = (r) => AXL + (r - 1) * bw;
     g.setTransform(1, 0, 0, 1, 0, 0);                                           // rows in device pixels: integer edges, no seams
-    const X = (x) => Math.round(x * dpr), rowsHd = Math.round(rowsH * dpr), rowTop = (row) => Math.round(row * rowsHd / n);
+    const X = (x) => Math.round(x * dpr), yOffd = Math.round(yOff * dpr), rowsHd = Math.round(rowsH * dpr), rowTop = (row) => yOffd + Math.round(row * rowsHd / n);
     const sx0 = X(34), sx1 = X(AXL - 8), rx0 = X(AXL), rx1 = X(W - R);
     const hit = fpHit(), found = $('#fp-found'), mine = hit ? M.order.filter((i) => who(M.preds[i].partner).key === hit.id) : [];
     const on = new Set(order), lit = mine.some((i) => on.has(i)), RED = '#E41A1C';   // a found partner with rows shown: the others in light gray (the author, 2026-10-16)
@@ -4533,7 +4610,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
       g.stroke();
     }
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.strokeStyle = '#D5DDE6'; g.lineWidth = 1; g.strokeRect(AXL + 0.5, 0.5, W - AXL - R - 1, rowsH - 1);
+    g.strokeStyle = '#D5DDE6'; g.lineWidth = 1; g.strokeRect(AXL + 0.5, yOff + 0.5, W - AXL - R - 1, rowsH - 1);
     if (byCl && R > AXR) {   // each cluster's block of rows, labeled at the right: cluster, models, and its partners with the most models
       const blocks = []; order.forEach((i, row) => { const c = M.labels[i], b = blocks[blocks.length - 1]; if (b && b.c === c) b.end = row; else blocks.push({ c, start: row, end: row }); });
       g.font = '600 11px "IBM Plex Sans", system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
@@ -4544,18 +4621,23 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
         while (t.length > 4 && g.measureText(t).width > room) t = t.slice(0, -2) + '…';
         g.fillStyle = clusterColor(b.c, k); g.fillRect(W - R + 2, (y0 + y1) / 2 - 0.5, 4, 1); g.fillText(t, xl, (y0 + y1) / 2); }
     }
-    markRes(g, L, xOf, 0, rowsH, W, R);
-    drawTicks(g, resTicks(L, W - AXL - R, xtWant()), rowsH + 2, (r) => xOf(r) + bw / 2, W);
+    markRes(g, L, xOf, yOff, yOff + rowsH, W, R);
+    if (PSH) drawPsTrack(g, L, (r) => xOf(r) + bw / 2, 0, PSH, W, R, yOff, yOff + rowsH, true);
+    drawTicks(g, resTicks(L, W - AXL - R, xtWant()), yOff + rowsH + 2, (r) => xOf(r) + bw / 2, W);
     $('#fp-legend').innerHTML = byCl ? `<span>contact residues (cLIR) in their model's cluster color</span><span><i style="background:#FFFFFF;box-shadow:inset 0 0 0 1px #C9D6E3"></i>no contact</span><span>left: dendrogram and cluster of each model${R > AXR ? '; right: each cluster, its models and the partners with the most models' : ''}</span>`
       : '<span><i style="background:#08306B"></i>contact residue (cLIR)</span><span><i style="background:#F7FBFF;box-shadow:inset 0 0 0 1px #C9D6E3"></i>no contact</span><span>left: dendrogram and cluster of each model</span>';
-    const at = (e) => { const b = cv.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top; if (y < 0 || y > rowsH || x < 30) return null;
-      const i = order[Math.min(n - 1, Math.floor(y / rowsH * n))]; return i == null ? null : { i, r: Math.floor((x - AXL) / bw) + 1 }; };
-    cv.onmousemove = (e) => { const h = at(e); if (!h) { hover3D(0); return hideTip(); } const p = M.preds[h.i], c = M.labels[h.i], w = who(p.partner);
+    const at = (e) => { const b = cv.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top; if (y < yOff || y > yOff + rowsH || x < 30) return null;
+      const i = order[Math.min(n - 1, Math.floor((y - yOff) / rowsH * n))]; return i == null ? null : { i, r: Math.floor((x - AXL) / bw) + 1 }; };
+    cv.onmousemove = (e) => { const b = cv.getBoundingClientRect(), px = e.clientX - b.left, py = e.clientY - b.top;
+      if (PSH && py >= 0 && py < yOff) { const s = hitPsSite(px, L, (r) => xOf(r) + bw / 2); if (s) { cv.style.cursor = 'pointer'; hover3D(s.pos); return showTip(psTipHtml(s), e.clientX, e.clientY); } }
+      cv.style.cursor = '';
+      const h = at(e); if (!h) { hover3D(0); return hideTip(); } const p = M.preds[h.i], c = M.labels[h.i], w = who(p.partner);
       hover3D(h.r >= 1 && h.r <= L ? h.r : 0);
-      const res = h.r >= 1 && h.r <= L ? `<br>residue ${qSeq[h.r - 1] || ''}${h.r}${M.fingerprints[h.i].includes(h.r) ? ' · contact' : ''}` : '';
+      const res = h.r >= 1 && h.r <= L ? `<br>residue ${qSeq[h.r - 1] || ''}${h.r}${M.fingerprints[h.i].includes(h.r) ? ' · contact' : ''}${psInlineTip(h.r)}` : '';
       showTip(`<b>${esc(gname(w.key))}</b> · ${esc(runLabel(sp, B, w.run, P))} · rank ${p.rank} · iLIS ${p.iLIS.toFixed(3)} · <span style="color:${clusterColor(c, k)}">●</span> ${clusterLabel(c)}${res}`, e.clientX, e.clientY); };
-    cv.onmouseleave = () => { hover3D(0); hideTip(); };
-    cv.onclick = (e) => { const h = at(e); if (!h) return; hideTip(); const w = who(M.preds[h.i].partner); if (w.yours && !atlasHas(w.key)) return; location.hash = `#/${sp.id}/${P.key}/${w.key}${scopeQ}`; };   // a partner only in your predictions has no pair page
+    cv.onmouseleave = () => { cv.style.cursor = ''; hover3D(0); hideTip(); };
+    cv.onclick = (e) => { if (PSH) { const b = cv.getBoundingClientRect(), py = e.clientY - b.top; if (py >= 0 && py < yOff) { const s = hitPsSite(e.clientX - b.left, L, (r) => xOf(r) + bw / 2); if (s) { hideTip(); jumpToAfkSite(s.pos); return; } } }
+      const h = at(e); if (!h) return; hideTip(); const w = who(M.preds[h.i].partner); if (w.yours && !atlasHas(w.key)) return; location.hash = `#/${sp.id}/${P.key}/${w.key}${scopeQ}`; };   // a partner only in your predictions has no pair page
     resMarkNote('#c-fp'); attachExport('heatmap', `atlas_${P.gene}_fingerprint`, drawHeatmap);
   }
 
@@ -4808,7 +4890,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     doms.forEach((d, i) => { d.idx = i + 1; });
     const nL = doms.length ? lanes(doms, (d) => xOf(Math.max(1, d.s)), (d) => Math.max(xOf(Math.max(1, d.s)) + 2, xOf(Math.min(L, d.e) + 1))) : 0;
     const bgd = bgOf(), BGH = bgd && bgd.ok ? 24 : 0;   // the gray background lane under the sites
-    const DRH = 15, LH = sites.length > 14 ? 14 : 20, top = 4 + nL * DRH + (nL ? 6 : 0), H = top + sites.length * LH + BGH + 26, g = canvasCtx(cv, W, H), one = !allOn();
+    const DRH = 15, PSH = (showPsSites && _afkSites.length) ? 22 : 0, psY = 4 + nL * DRH + (nL ? 4 : 0), LH = sites.length > 14 ? 14 : 20, top = psY + PSH + (PSH || nL ? 4 : 0), H = top + sites.length * LH + BGH + 26, g = canvasCtx(cv, W, H), one = !allOn();
     for (const d of doms) { const x0 = xOf(Math.max(1, d.s)), x1 = Math.max(x0 + 2, xOf(Math.min(L, d.e) + 1)), y = 4 + d.lane * DRH;
       g.fillStyle = '#E3E9F1'; g.fillRect(x0, y, x1 - x0, 12); g.fillStyle = '#4A596F'; g.font = '10px "IBM Plex Sans", system-ui, sans-serif'; g.textBaseline = 'middle';
       if (x1 - x0 > 18) g.fillText('D' + d.idx, x0 + 3, y + 6.5); }
@@ -4830,16 +4912,20 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
       g.fillStyle = '#4A596F'; g.font = '9.5px "IBM Plex Sans", system-ui, sans-serif'; g.textBaseline = 'middle'; g.textAlign = 'right'; g.fillText('Background', AXL - 6, y0 + hh / 2); g.textAlign = 'left'; }   // smaller: the margin is shared with the other plots
     drawTicks(g, resTicks(L, W - AXL - R, xtWant()), top + sites.length * LH + BGH + 2, (r) => xOf(r) + bw / 2, W);
     markRes(g, L, xOf, top, top + sites.length * LH + BGH, W, R);
+    if (PSH) drawPsTrack(g, L, (r) => xOf(r) + bw / 2, psY, PSH, W, R, top, top + sites.length * LH, true);
     cv.onmousemove = (e) => { const b = cv.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top, j = Math.floor((y - top) / LH), r = Math.floor((x - AXL) / bw) + 1;
+      if (PSH && y >= psY && y < top) { const s = hitPsSite(x, L, (r0) => xOf(r0) + bw / 2); if (s) { hover3D(s.pos); cv.style.cursor = 'pointer'; return showTip(psTipHtml(s), e.clientX, e.clientY); } }
       hover3D(r >= 1 && r <= L ? r : 0);
-      const hd = y < top && doms.find((d) => r >= d.s && r <= d.e && y >= 4 + d.lane * DRH && y <= 16 + d.lane * DRH);
+      const hd = y < psY && doms.find((d) => r >= d.s && r <= d.e && y >= 4 + d.lane * DRH && y <= 16 + d.lane * DRH);
       if (hd) { cv.style.cursor = ''; return showTip(domTip(hd), e.clientX, e.clientY); }   // a domain box: its name and span
-      if (BGH && j === sites.length && r >= 1 && r <= L) { cv.style.cursor = ''; return showTip(`<b>Background</b> · ${qSeq && qSeq[r - 1] ? qSeq[r - 1] : ''}${r}: contacted in ${(100 * bgd.f[r]).toFixed(1)}% of ${fmtInt(bgd.n)} model${plS(bgd.n)} below the cutoff`, e.clientX, e.clientY); }
+      if (BGH && j === sites.length && r >= 1 && r <= L) { cv.style.cursor = ''; return showTip(`<b>Background</b> · ${qSeq && qSeq[r - 1] ? qSeq[r - 1] : ''}${r}: contacted in ${(100 * bgd.f[r]).toFixed(1)}% of ${fmtInt(bgd.n)} model${plS(bgd.n)} below the cutoff${psInlineTip(r)}`, e.clientX, e.clientY); }
       const st = sites[j]; if (!st || r < 1 || r > L) { cv.style.cursor = ''; return hideTip(); } const h = st.hits.get(r) || 0;
       cv.style.cursor = 'pointer';
-      showTip(`<b>${clusterLabel(st.c)}</b> · ${fmtInt(st.partners.length)} partner${st.partners.length === 1 ? '' : 's'}, ${fmtInt(st.n)} model${st.n === 1 ? '' : 's'}<br>${qSeq && qSeq[r - 1] ? qSeq[r - 1] : ''}${r}: ${h} of ${st.n} contact it (${Math.round(100 * h / st.n)}%)${(() => { const q = bgRatio(st), rt = bgRates(st); return q == null || !rt ? '' : `<br>footprint: background ${q.toFixed(1)}× the protein mean; its partners' models contact it in ${Math.round(100 * rt.own)}% of cases, models below the cutoff in ${Math.round(100 * rt.bg)}%`; })()} · click to show only this site`, e.clientX, e.clientY); };
+      showTip(`<b>${clusterLabel(st.c)}</b> · ${fmtInt(st.partners.length)} partner${st.partners.length === 1 ? '' : 's'}, ${fmtInt(st.n)} model${st.n === 1 ? '' : 's'}<br>${qSeq && qSeq[r - 1] ? qSeq[r - 1] : ''}${r}: ${h} of ${st.n} contact it (${Math.round(100 * h / st.n)}%)${(() => { const q = bgRatio(st), rt = bgRates(st); return q == null || !rt ? '' : `<br>footprint: background ${q.toFixed(1)}× the protein mean; its partners' models contact it in ${Math.round(100 * rt.own)}% of cases, models below the cutoff in ${Math.round(100 * rt.bg)}%`; })()}${psInlineTip(r)} · click to show only this site`, e.clientX, e.clientY); };
     cv.onmouseleave = () => { hover3D(0); cv.style.cursor = ''; hideTip(); };
-    cv.onclick = (e) => { const b = cv.getBoundingClientRect(), j = Math.floor((e.clientY - b.top - top) / LH); if (sites[j]) { hideTip(); toggleCluster(sites[j].c); } };
+    cv.onclick = (e) => { const b = cv.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top;
+      if (PSH && y >= psY && y < top) { const s = hitPsSite(x, L, (r0) => xOf(r0) + bw / 2); if (s) { hideTip(); jumpToAfkSite(s.pos); return; } }
+      const j = Math.floor((y - top) / LH); if (sites[j]) { hideTip(); toggleCluster(sites[j].c); } };
   }
   // What "reported" means for this protein: the share of all its predicted partners, and of those below the cutoff, that
   // BioGRID reports (well-studied proteins have many reports whatever the prediction)
@@ -4904,7 +4990,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     box.querySelectorAll('[data-sof-r]').forEach((b) => b.onclick = () => {
       const r = b.dataset.sofR, inp = $('#res-q');
       if (inp) { inp.value = r; inp.dispatchEvent(new Event('input', { bubbles: true })); }
-      const cs = $('#c-sites'); if (cs) cs.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const cs = $('#c-sites'); if (cs) cs.scrollIntoView({ behavior: 'auto', block: 'start' });
     });
     const leg = $('#info-kb'), all = [...new Set(Object.values(mem).flatMap((x) => [...x]))].map(kbOf).filter(Boolean);
     const nP = all.filter((x) => x.ph && !x.ge).length, nG = all.filter((x) => x.ge && !x.ph).length, nB = all.filter((x) => x.ph && x.ge).length;
@@ -5694,6 +5780,35 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
       };
     }
   };
+  let _afkProtCtrl = null;
+  {
+    const sEl = $('#sites-ps'); if (sEl) sEl.onchange = () => { showPsSites = sEl.checked; if (clustered()) renderSites(); };
+    const fEl = $('#freq-ps'); if (fEl) fEl.onchange = () => { showPsFreq = fEl.checked; if (clustered()) drawFreq(); };
+    const fpEl = $('#fp-ps'); if (fpEl) fpEl.onchange = () => { showPsFp = fpEl.checked; if (clustered()) drawHeatmap(); };
+  }
+  if (window.AFK) {
+    window.AFK.mountProteinCard($('#c-afk'), {
+      sp, P, B,
+      getSitesOf: () => (clustered() ? sitesOf() : []),
+      getSeq: () => qSeq || refSeq || '',
+      onSelectRes: (r) => setRes(String(r)),
+      onHoverRes: (r) => hover3D(r),
+      onSites: (list) => {
+        if (gone() || !list || !list.length) return;
+        _afkSites = list;
+        _afkByPos = new Map(list.map((s) => [s.pos, s]));
+        for (const id of ['#sites-ps-wrap', '#freq-ps-wrap', '#fp-ps-wrap']) { const el = $(id); if (el) el.hidden = false; }
+        if (clustered()) { renderSites(); drawFreq(); drawHeatmap(); }
+      },
+      esc, fmtInt, plS, bandOf, bandLabel, BAND_TXT, BAND_W, tipQ,
+      onReady: () => {
+        const bar = $('.subnav'), nb = app.querySelector('.subnav button[data-t="c-afk"]');
+        if (nb) nb.hidden = false;
+        if (bar && bar._edge) requestAnimationFrame(bar._edge);
+      },
+      gone,
+    }).then((c) => { if (!gone()) _afkProtCtrl = c; }).catch(() => {});
+  }
   const firstClip = cluster();
   Promise.race([firstClip.catch(() => {}), new Promise((r) => setTimeout(r, 320))]).then(() => { if (!gone()) { if (P.acc) loadDomains(); startHomo(); } });
   { const card = $('#c-orth'); let started = false; const start = () => { if (!started) { started = true; orthInit(); } };   // the orthologs (other species' indexes and bundles) load when the card nears the viewport
@@ -6194,7 +6309,8 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
         `<option value="${i}">${esc(lab(p))}${consSet.has(p) && !consOnly ? ' (construct)' : ''} · rank ${tRank(p)}${Number.isFinite(p.model) ? ` · model ${p.model}` : ''} · iLIS ${fmtNum(p.iLIS, 3)}</option>`).join('')}</select></div></div>
       <div class="legend" id="iface-key" style="margin:2px 0 12px"></div>
       <p class="res-look" id="pair-res-look" hidden></p>
-      <div id="iface"></div></div>${O0 && O0.key !== P.key ? `
+      <div id="iface"></div></div>
+    <div class="card" id="c-pair-afk" hidden></div>${O0 && O0.key !== P.key ? `
     <div class="card" id="c-xorth"><div class="card-head"><div><h2>Orthologs of the pair</h2><div class="muted" id="xorth-sub">The orthologs load when this card scrolls into view.</div></div></div><div id="xorth-body"></div></div>
     <div class="card" id="c-xpara"><div class="card-head"><div><h2>Paralogs of the pair</h2><div class="muted" id="xpara-sub">The paralogs load when this card scrolls into view.</div></div></div><div id="xpara-body"></div></div>` : ''}`;
   app.dataset.subnavCtx = JSON.stringify({ title: `${P.gene} × ${O.gene}`, sub: `iLIS ${part.best.toFixed(3)}` });
@@ -6781,7 +6897,7 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
     if (!_l2dPacks.length) return;
     mount2DSource(_l2dPacks[0].id, null);
   };
-  $('#iface')._onIface = (T) => { MONO.T = T; renderPairResLook(); for (const s of [MS.q, MS.p]) { if (s.entry) monoMap(s); monoRecolor(s); } initPair2D(T); };   // a model selected (a Ranked models row or the menu): both structures follow it
+  $('#iface')._onIface = (T) => { MONO.T = T; renderPairResLook(); for (const s of [MS.q, MS.p]) { if (s.entry) monoMap(s); monoRecolor(s); } initPair2D(T); if (_afkPairCtrl) _afkPairCtrl.refresh(); };   // a model selected (a Ranked models row or the menu): both structures follow it
   $('#iface')._onDoms = (T) => { if (L2D_CTRL && T && T.length === 2) L2D_CTRL.setDomains(T[0].doms || [], T[1].doms || []); };
   let _monoHov = '';
   $('#iface')._onResHover = (idx, r) => {
@@ -6828,6 +6944,26 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
     if (sp.viruses || (sp.reg && sp.reg.structs)) { const R2 = sp.byKey.get(O.key); pairStruct(sp, P.i, R2 ? R2.i : null).then((x) => { if (stale(gen)) return; structLink($('#pair-struct'), x, hasFp ? 'btn' : 'btn primary', hasFp ? 'AFDB model ↗' : 'Open in LIVIA ↗'); none();
       app.querySelectorAll('.models .afdb3d').forEach((h) => { structLink(h, x, 'fp-open', 'LIVIA ↗'); if (!h.childElementCount) h.innerHTML = '<span class="muted" title="no AFDB model the Atlas indexes for this pair">–</span>'; }); }); } else none(); }   // a virus pair: its model in LIVIA
   let rsz; window.onresize = () => { clearTimeout(rsz); rsz = setTimeout(() => { const f = $('#iface'); if (f && f._redraw) f._redraw(); }, 150); };
+  let _afkPairCtrl = null;
+  if (window.AFK) {
+    window.AFK.mountPairCard($('#c-pair-afk'), {
+      sp, P, O, part,
+      getIface: () => MONO.T,
+      onHoverRes: (idx, r) => { if ($('#iface') && $('#iface')._onResHover) $('#iface')._onResHover(idx, r); },
+      onSelectRes: (idx, r) => {
+        const inp = $(idx === 0 ? '#pair-res-a' : '#pair-res-b');
+        const rv = parseRes(String(r));
+        if (idx === 0) RESA = rv; else RESB = rv;
+        if (inp) inp.value = String(r);
+        pairResScrolled = true;
+        syncPairUrl();
+        renderPairResLook();
+        if ($('#iface') && $('#iface')._onResClick) $('#iface')._onResClick(idx, r);
+      },
+      esc, fmtInt, tipQ, mountSections,
+      gone: () => stale(gen),
+    }).then((c) => { if (!stale(gen)) _afkPairCtrl = c; }).catch(() => {});
+  }
 }
 
 /* species page: the merged index — its screens, counts and most connected proteins */

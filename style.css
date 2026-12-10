@@ -229,8 +229,8 @@ footer .wrap { padding-block: 22px; font-size: 13px; color: var(--ink-3); displa
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 
 /* ── balance: headers split left/right, grids fill the row ── */
-.card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; margin-bottom: 6px; }
-.card-head > div:first-child { flex: 1 1 220px; min-width: 0; }
+.card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; margin-bottom: 6px; }
+.card-head > div:first-child { flex: 1 1 260px; min-width: 0; }
 .card-head h2 { margin: 0; }
 .card-head .controls { gap: 8px 10px; font-size: 12.5px; }
 .card-head .controls select, .card-head .controls input[type=search], .card-head .controls input[type=number] { font-size: 12.5px; padding: 4px 7px; }
@@ -328,11 +328,17 @@ footer .wrap { padding-block: 22px; font-size: 13px; color: var(--ink-3); displa
 .clip-ctl { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px 10px; margin-left: auto; }   /* stays right when the head wraps */
 .clip-ctl > span, .clip-ctl .ctl, .clip-ctl .seg button { white-space: nowrap; }
 .clip-ctl input[type=text] { font: 13px var(--sans); width: 138px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--ink); }
+.clip-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 7px 0; margin: 4px 0 8px; border-top: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2); font-size: 12.5px; }
+.clip-bar .ctl { white-space: nowrap; }
+.clip-bar .ctl[hidden] { display: none; }
+.clip-bar .res-q { font: 12.5px var(--sans); width: 146px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--ink); }
+.clip-bar .clip-yours { margin: 0 0 0 auto; font-size: 12.5px; }
 @media (max-width: 720px) {   /* phones: the residue box and the cutoff buttons wrap inside the card instead of running past it */
   .clip-ctl { margin-left: 0; justify-content: flex-start; max-width: 100%; }
   .clip-ctl .ctl { flex-wrap: wrap; max-width: 100%; }
   .clip-ctl .seg { max-width: 100%; }
   .clip-ctl .seg button { white-space: normal; padding: 6px 8px; min-width: 0; }
+  .clip-bar .clip-yours { margin-left: 0; }
 }
 .res-warn { display: block; margin: 2px 0; color: #A04A12; }
 .cite-box { display: block; width: 100%; max-width: 720px; margin: 10px 0 0; font: 12.5px var(--mono, monospace); padding: 8px; border: 1px solid var(--line); border-radius: 7px; resize: vertical; }
@@ -462,7 +468,7 @@ footer .wrap { padding-block: 22px; font-size: 13px; color: var(--ink-3); displa
 .dm-row { display: grid; grid-template-columns: minmax(110px, auto) 1fr auto; gap: 14px; align-items: center; padding: 7px 8px; border-radius: 8px; font-size: 13.5px; }
 .dm-row:hover { background: #F6F8FB; }
 /* card tools: caption + x-ticks, as LIVIA cLIP */
-.card-tools { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
+.card-tools { display: flex; align-items: center; gap: 6px 9px; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; font-size: 12.5px; }
 .card-tools input[type=search] { font: 12.5px var(--sans); padding: 4px 8px; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--ink); }
 .xt { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--ink-2); white-space: nowrap; }
 .xt[hidden] { display: none; }
@@ -1361,3 +1367,34 @@ details.livia-drawer > .drawer-body { margin-top: 8px; padding: 10px 12px; borde
   .l2d-arow { padding: 7px 8px; font-size: 11.5px; gap: 5px; }
   .l2d-ad, .l2d-hint { display: none; }
 }
+
+/* ── AlphaFold Kinome live annotations (CC BY-NC 4.0) ── */
+.afk-tag { display: inline-block; font-size: 11px; font-weight: 600; background: #EAF2F8; color: #1A5276; padding: 1px 6px; border-radius: 5px; margin-left: 3px; }
+.afk-svg-wrap { margin: 8px 0 12px; border: 1px solid var(--line-2); border-radius: 10px; background: #FCFDFE; padding: 6px 8px 4px; overflow-x: auto; }
+.afk-svg-cap { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 11px; color: var(--ink-2); padding: 2px 6px 4px; }
+.afk-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+.afk-svg { width: 100%; height: auto; display: block; min-width: 540px; }
+.afk-pin { cursor: pointer; outline: none; }
+.afk-pin:hover circle, .afk-pin:focus-visible circle { stroke: #1A5276; stroke-width: 2.2; }
+.afk-row { cursor: pointer; }
+.afk-row.on td { background: var(--blue-soft); }
+.afk-topks { font-size: 12.5px; color: var(--ink-2); max-width: 340px; white-space: normal; }
+.afk-desc { font-size: 11.5px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.afk-tier, .afk-ovl { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 5px; white-space: nowrap; }
+.afk-tier.t-vh { background: #F3EAFB; color: #581C87; }
+.afk-tier.t-hi { background: #E1F1EB; color: #0A5C49; }
+.afk-tier.t-med { background: #F6EEDC; color: #7C5300; }
+.afk-tier.t-lo { background: #EEF2F6; color: #475569; }
+.afk-tier.t-vlo { background: #F4F5F7; color: #64748B; }
+.afk-ovl.o-direct { background: #E1F1EB; color: #0A5C49; }
+.afk-ovl.o-lir { background: #E2F1FC; color: #1A5276; }
+.afk-ovl.o-distal { background: #F4F5F7; color: #475569; }
+.afk-ovl.o-none { background: #F8FAFC; color: #94A3B8; }
+.afk-site-panel { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: #FAFBFC; }
+.afk-site-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; margin-bottom: 8px; }
+.afk-license { margin-top: 10px; font-size: 12px; color: var(--ink-3); line-height: 1.5; }
+.afk-license a { color: var(--blue); }
+.btn.afk-jump { background: #F2F7FB; border-color: #C9DCEF; color: #1A5276; font-weight: 600; }
+.btn.afk-jump:hover { background: #E4EFF8; border-color: #9CC2E5; }
+.btn.afk-jump.has-clir { background: #EBF7F3; border-color: #A7DAC9; color: #0A5C49; }
+.btn.afk-jump.has-clir:hover { background: #DCF1EA; border-color: #7AC4AD; }
