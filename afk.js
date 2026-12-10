@@ -191,20 +191,139 @@
     }
     const dc = minDist(pos, clir);
     const dl = minDist(pos, lir);
+    if (dc === 0) {
+      return { kind: 'direct', cls: 'direct', label: 'At cLIR', distClir: 0, tip: 'At a predicted contact residue (cLIR: PAE ≤ 12 Å, Cβ ≤ 8 Å)' };
+    }
     if (dc <= 5) {
-      const note = dc === 0 ? 'Direct cLIR' : `Direct cLIR (±${dc} aa)`;
-      return { kind: 'direct', cls: 'direct', label: note, distClir: dc, tip: `At or within ${dc} aa of a Cβ ≤ 8 Å contact residue (active-site proximity)` };
+      return { kind: 'direct', cls: 'direct', label: `Near cLIR (±${dc} aa)`, distClir: dc, tip: `Within ${dc} aa in sequence of a predicted contact residue (cLIR; 1D sequence offset, not 3D distance)` };
+    }
+    if (dl === 0) {
+      return { kind: 'lir', cls: 'lir', label: 'In LIR', distClir: dc, tip: `At a PAE ≤ 12 Å LIR residue (${Number.isFinite(dc) ? `${dc} aa in sequence from nearest cLIR` : 'no cLIR'})` };
     }
     if (dl <= 3) {
-      return { kind: 'lir', cls: 'lir', label: dl === 0 ? 'In LIR' : `LIR (±${dl} aa)`, distClir: dc, tip: `Inside PAE ≤ 12 Å LIR interface (${Number.isFinite(dc) ? `${dc} aa from nearest cLIR` : 'no cLIR'})` };
+      return { kind: 'lir', cls: 'lir', label: `Near LIR (±${dl} aa)`, distClir: dc, tip: `Within ${dl} aa in sequence of a PAE ≤ 12 Å LIR residue (${Number.isFinite(dc) ? `${dc} aa in sequence from nearest cLIR` : 'no cLIR'})` };
     }
     return {
       kind: 'distal',
       cls: 'distal',
       label: Number.isFinite(dc) ? `Distal (${dc} aa)` : `Distal (${dl} aa)`,
       distClir: dc,
-      tip: `Outside LIR (${Number.isFinite(dc) ? `${dc} aa from nearest cLIR contact — candidate distal docking vs hit-and-run` : `${dl} aa from nearest LIR`})`,
+      tip: `Outside LIR (${Number.isFinite(dc) ? `${dc} aa in sequence from nearest cLIR contact` : `${dl} aa in sequence from nearest LIR`})`,
     };
+  }
+
+  function buildAccRowMap(sp) {
+    const byAcc = new Map();
+    const put = (acc, r) => {
+      const k = String(acc || '').trim();
+      if (!k) return;
+      const cur = byAcc.get(k);
+      if (!cur || ((r.partners || 0) > (cur.partners || 0)) || ((r.best || -1) > (cur.best || -1))) {
+        byAcc.set(k, r);
+      }
+    };
+    for (const r of (sp && sp.rows) || []) {
+      if (r.acc) put(r.acc, r);
+      put(r.key, r);
+      for (const o of r.occ || []) put(o.name, r);
+    }
+    return byAcc;
+  }
+
+  function createPairAtlasHelper(ctx, accToRow) {
+    const { sp, edgesFor, testedFor, bandOf, bandLabel, BAND_TXT, BAND_W, esc, gone } = ctx;
+    const cache = new Map();
+    const pending = new Set();
+
+    const ensure = (subRow, kinList, onDone) => {
+      if (!subRow || !kinList || !kinList.length) return;
+      const toQuery = [];
+      const ij = [];
+      for (const k of kinList) {
+        const ka = k.kinase_accession;
+        const cKey = `${subRow.key}:${ka}`;
+        if (cache.has(cKey) || pending.has(cKey)) continue;
+        const kinRow = accToRow.get(ka) || null;
+        if (!kinRow) {
+          cache.set(cKey, { row: null, tested: false, best: NaN });
+          continue;
+        }
+        pending.add(cKey);
+        toQuery.push({ cKey, kinRow });
+        ij.push([subRow.i, kinRow.i]);
+      }
+      if (!toQuery.length) return;
+      Promise.all([
+        typeof edgesFor === 'function' ? edgesFor(sp, ij).catch(() => null) : Promise.resolve(null),
+        typeof testedFor === 'function' ? testedFor(sp, ij).catch(() => null) : Promise.resolve(null),
+      ]).then(([edgeMap, testedMap]) => {
+        for (const { cKey, kinRow } of toQuery) {
+          pending.delete(cKey);
+          const kk = `${Math.min(subRow.i, kinRow.i)},${Math.max(subRow.i, kinRow.i)}`;
+          const e = edgeMap && edgeMap.get(kk);
+          const t = testedMap && testedMap.get(kk);
+          const hasTested = t !== undefined && t !== -1;
+          const best = e ? e.best : (hasTested ? t : NaN);
+          cache.set(cKey, { row: kinRow, tested: !!(e || hasTested), best });
+        }
+        if (!gone() && onDone) onDone();
+      }).catch(() => {
+        for (const { cKey, kinRow } of toQuery) {
+          pending.delete(cKey);
+          if (!cache.has(cKey)) cache.set(cKey, { row: kinRow, tested: false, best: NaN });
+        }
+      });
+    };
+
+    const renderPanel = (subRow, selData, onDone) => {
+      const top5 = selData.kinases.slice(0, 5);
+      ensure(subRow, top5, onDone);
+      const bndOf = bandOf || ((v) => (v >= 0.551 ? 1 : v >= 0.339 ? 5 : v >= 0.223 ? 10 : 0));
+      const bndLbl = bandLabel || { 1: 'High', 5: 'Medium', 10: 'Acceptable', 0: 'Below cutoff' };
+      const bndTxt = BAND_TXT || { 1: '#6B21A8', 5: '#0C735C', 10: '#875F00', 0: '#5F6771' };
+      const bndW = BAND_W || { 1: 700, 5: 600, 10: 500, 0: 400 };
+      const subLabel = (subRow && (subRow.gene || subRow.key)) || '';
+      return `<div class="afk-site-panel">
+        <div class="afk-site-hd">
+          <b>${esc(subLabel)} ${esc(selData.unp_residue_name + selData.unp_residue_number)}</b>
+          <span>ETD@10 = <b>${Number(selData.site_prediction_confidence).toFixed(2)}</b></span>
+          ${tierPill(sp.id, selData.site_prediction_confidence, selData.confidence_classification, esc)}
+          <span class="muted">· Top candidate ${esc(sp.reg.label)} Ser/Thr kinases (out of ${selData.kinases.length})</span>
+        </div>
+        <div class="tbl-wrap"><table class="pt compact" data-enh="1">
+          <thead><tr><th class="c">Rank</th><th>Kinase</th><th>Group / Family</th><th class="n">AFK P(k,s)</th><th class="n">LIVIA Atlas iLIS</th><th>Atlas</th></tr></thead>
+          <tbody>${top5.map((k, idx) => {
+            const cKey = subRow ? `${subRow.key}:${k.kinase_accession}` : '';
+            const hit = cKey ? cache.get(cKey) : null;
+            let ilisCell = '<span class="muted">Checking…</span>';
+            let pairCell = `<a href="#/${sp.id}/${encodeURIComponent(k.kinase_accession)}">Kinase →</a>`;
+            if (hit) {
+              if (hit.tested && Number.isFinite(hit.best)) {
+                const b = bndOf(hit.best);
+                ilisCell = `<b style="color:${bndTxt[b]};font-weight:${bndW[b]}">${hit.best.toFixed(3)}</b> <span class="band b${b}">${bndLbl[b]}</span>`;
+                pairCell = `<a href="#/${sp.id}/${encodeURIComponent(subRow.key)}/${encodeURIComponent(hit.row.key)}" target="_blank" rel="noopener">Open pair ↗</a>`;
+              } else if (hit.row) {
+                ilisCell = '<span class="muted">Not folded</span>';
+                pairCell = `<a href="#/${sp.id}/${encodeURIComponent(hit.row.key)}">Kinase →</a>`;
+              } else {
+                ilisCell = '<span class="muted">Not in Atlas</span>';
+                pairCell = `<a href="https://alphafold.ebi.ac.uk/entry/${esc(k.kinase_accession)}" target="_blank" rel="noopener">AFDB ↗</a>`;
+              }
+            }
+            return `<tr>
+              <td class="c">#${idx + 1}</td>
+              <td><b>${esc(k.kinase_name || k.kinase_accession)}</b> <span class="muted">${esc(k.kinase_accession)}</span></td>
+              <td class="muted">${esc([k.kinase_group, k.kinase_family].filter(Boolean).join(' / '))}</td>
+              <td class="n"><span class="band" style="${probStyle(k.score)}">${Number(k.score).toFixed(2)}</span></td>
+              <td class="n">${ilisCell}</td>
+              <td>${pairCell}</td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table></div>
+      </div>`;
+    };
+
+    return { renderPanel };
   }
 
   function toRanges(nums) {
@@ -392,7 +511,7 @@
     }
 
     const capHtml = isPairTrack
-      ? `<span><b>${mode === 'pair' ? 'AFK P(k,s)' : 'ETD@10'}</b> (height)</span><span><i class="afk-dot" style="background:#0B7A61"></i>Direct cLIR</span><span><i class="afk-dot" style="background:#2471A3"></i>In LIR</span><span><i class="afk-dot" style="background:#7C8B9E"></i>Distal</span><span><i class="afk-dot" style="background:#94A3B8"></i>No interface</span><span class="muted">· bar: LIR / cLIR</span>`
+      ? `<span><b>${mode === 'pair' ? 'AFK P(k,s)' : 'ETD@10'}</b> (height)</span><span><i class="afk-dot" style="background:#0B7A61"></i>At/near cLIR</span><span><i class="afk-dot" style="background:#2471A3"></i>In LIR</span><span><i class="afk-dot" style="background:#7C8B9E"></i>Distal</span><span><i class="afk-dot" style="background:#94A3B8"></i>No interface</span><span class="muted">· bar: LIR / cLIR</span>`
       : `<span><b>ETD@10</b> (height)</span><span><i class="afk-dot" style="background:#6B21A8"></i>Very high</span><span><i class="afk-dot" style="background:#0B7A61"></i>High</span><span><i class="afk-dot" style="background:#9A6700"></i>Medium</span><span><i class="afk-dot" style="background:#526277"></i>Low</span><span class="muted">· shaded bands = cLIP sites</span>`;
     svgHost.innerHTML = `<div class="afk-svg-cap">${capHtml}</div>
       <svg class="afk-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Phosphorylation sites across substrate sequence">
@@ -413,6 +532,8 @@
     const ctrl = { refresh() {} };
     if (!host || !ctx || !supportsSpecies(ctx.sp.id)) return ctrl;
     const { sp, P, O, getIface, onSelectRes, onHoverRes, esc, fmtInt, tipQ, mountSections, gone } = ctx;
+    const accToRow = buildAccRowMap(sp);
+    const pairAtlas = createPairAtlasHelper(ctx, accToRow);
 
     const [sumP, sumO] = await Promise.all([
       fetchKinaseSummary(candidateAccs(P)),
@@ -544,37 +665,19 @@
         if (isLoadingSel) {
           detailHtml = `<div class="afk-site-panel muted">Loading candidate Ser/Thr kinases for ${esc(cur.row.gene)} residue ${selectedPos}…</div>`;
         } else if (selData && Array.isArray(selData.kinases)) {
-          const top5 = selData.kinases.slice(0, 5);
-          detailHtml = `<div class="afk-site-panel">
-            <div class="afk-site-hd">
-              <b>${esc(cur.row.gene)} ${esc(selData.unp_residue_name + selData.unp_residue_number)}</b>
-              <span>ETD@10 = <b>${Number(selData.site_prediction_confidence).toFixed(2)}</b></span>
-              ${tierPill(sp.id, selData.site_prediction_confidence, selData.confidence_classification, esc)}
-              <span class="muted">· Top candidate ${esc(sp.reg.label)} Ser/Thr kinases (out of ${selData.kinases.length})</span>
-            </div>
-            <div class="tbl-wrap"><table class="pt compact" data-enh="1">
-              <thead><tr><th class="c">Rank</th><th>Kinase</th><th>Group / Family</th><th class="n">AFK P(k,s)</th><th>Atlas</th></tr></thead>
-              <tbody>${top5.map((k, idx) => `<tr>
-                <td class="c">#${idx + 1}</td>
-                <td><b>${esc(k.kinase_name || k.kinase_accession)}</b> <span class="muted">${esc(k.kinase_accession)}</span></td>
-                <td class="muted">${esc([k.kinase_group, k.kinase_family].filter(Boolean).join(' / '))}</td>
-                <td class="n"><span class="band" style="${probStyle(k.score)}">${Number(k.score).toFixed(2)}</span></td>
-                <td><a href="#/${sp.id}/${encodeURIComponent(k.kinase_accession)}">Kinase →</a></td>
-              </tr>`).join('')}</tbody>
-            </table></div>
-          </div>`;
+          detailHtml = pairAtlas.renderPanel(cur.row, selData, renderPtm);
         }
 
         host.innerHTML = `<div class="card-head">
             <div>
-              <h2>AlphaFold Kinome · Interface phosphosites${tipQ('Predicted Ser/Thr phosphorylation sites overlaid onto this pair\'s 3D LIR/cLIR contacts. Click any site to load candidate kinases.')}</h2>
-              <div class="muted"><b>${esc(cur.row.gene)}</b> (UniProt ${esc(cur.ph.acc)}) · ${fmtInt(cur.enriched.length)} Ser/Thr sites · ${cur.nDirect ? `<b>${cur.nDirect}</b> near 3D cLIR` : cur.nLir ? `<b>${cur.nLir}</b> inside 3D LIR` : 'no sites in 3D LIR/cLIR'}</div>
+              <h2>AlphaFold Kinome · Interface phosphosites${tipQ('Predicted Ser/Thr phosphorylation sites overlaid onto this pair\'s 3D LIR/cLIR contacts. Click any site to inspect candidate kinases.')}</h2>
+              <div class="muted"><b>${esc(cur.row.gene)}</b> (UniProt ${esc(cur.ph.acc)}) · ${fmtInt(cur.enriched.length)} Ser/Thr sites · ${cur.nDirect ? `<b>${cur.nDirect}</b> at/near cLIR (±5 aa)` : cur.nLir ? `<b>${cur.nLir}</b> inside 3D LIR` : 'no sites in 3D LIR/cLIR'}</div>
             </div>
             <div class="controls" style="margin:0">
               ${sideBtns}
               <div class="seg afk-flt" role="group" aria-label="Phosphosite filter">
                 <button type="button" data-pf="near" class="${effFilter === 'near' ? 'on' : ''}">Near interface (${nearList.length})</button>
-                <button type="button" data-pf="direct" class="${effFilter === 'direct' ? 'on' : ''}">Direct cLIR (${directList.length})</button>
+                <button type="button" data-pf="direct" class="${effFilter === 'direct' ? 'on' : ''}">At/near cLIR (${directList.length})</button>
                 <button type="button" data-pf="all" class="${effFilter === 'all' ? 'on' : ''}">All (${cur.enriched.length})</button>
               </div>
               <button type="button" class="btn" id="afk-ptm-hide" style="padding:0 10px;font-size:12.5px">Hide ▴</button>
@@ -780,37 +883,19 @@
         if (isLoadingSel) {
           detailHtml = `<div class="afk-site-panel muted">Loading candidate upstream kinases for ${esc(curView.subRow.gene)} residue ${selectedPos}…</div>`;
         } else if (selData && Array.isArray(selData.kinases)) {
-          const top5 = selData.kinases.slice(0, 5);
-          detailHtml = `<div class="afk-site-panel">
-            <div class="afk-site-hd">
-              <b>${esc(curView.subRow.gene)} ${esc(selData.unp_residue_name + selData.unp_residue_number)}</b>
-              <span>ETD@10 = <b>${Number(selData.site_prediction_confidence).toFixed(2)}</b></span>
-              ${tierPill(sp.id, selData.site_prediction_confidence, selData.confidence_classification, esc)}
-              <span class="muted">· Top candidate ${esc(sp.reg.label)} Ser/Thr kinases (out of ${selData.kinases.length})</span>
-            </div>
-            <div class="tbl-wrap"><table class="pt compact" data-enh="1">
-              <thead><tr><th class="c">Rank</th><th>Kinase</th><th>Group / Family</th><th class="n">AFK P(k,s)</th><th>Atlas</th></tr></thead>
-              <tbody>${top5.map((k, idx) => `<tr>
-                <td class="c">#${idx + 1}</td>
-                <td><b>${esc(k.kinase_name || k.kinase_accession)}</b> <span class="muted">${esc(k.kinase_accession)}</span></td>
-                <td class="muted">${esc([k.kinase_group, k.kinase_family].filter(Boolean).join(' / '))}</td>
-                <td class="n"><span class="band" style="${probStyle(k.score)}">${Number(k.score).toFixed(2)}</span></td>
-                <td><a href="#/${sp.id}/${encodeURIComponent(k.kinase_accession)}">Kinase →</a></td>
-              </tr>`).join('')}</tbody>
-            </table></div>
-          </div>`;
+          detailHtml = pairAtlas.renderPanel(curView.subRow, selData, render);
         }
 
         host.innerHTML = `<div class="card-head">
             <div>
               <h2>AlphaFold Kinome · Phosphosites${tipQ('Predicted Ser/Thr phosphorylation sites on this kinase chain itself, overlaid onto its LIVIA 3D LIR/cLIR contacts.')}</h2>
-              <div class="muted"><b>${esc(curView.subRow.gene)}</b> <span class="afk-tag">${esc(curView.kinSum.kinase_group || 'Ser/Thr')} kinase</span> (UniProt ${esc(curView.subAcc)}) · ${fmtInt(meta.enr.length)} Ser/Thr sites on itself · ${directList.length ? `<b>${directList.length}</b> near 3D cLIR` : nLir ? `<b>${nLir}</b> inside 3D LIR` : 'no sites in 3D LIR/cLIR'}</div>
+              <div class="muted"><b>${esc(curView.subRow.gene)}</b> <span class="afk-tag">${esc(curView.kinSum.kinase_group || 'Ser/Thr')} kinase</span> (UniProt ${esc(curView.subAcc)}) · ${fmtInt(meta.enr.length)} Ser/Thr sites on itself · ${directList.length ? `<b>${directList.length}</b> at/near cLIR (±5 aa)` : nLir ? `<b>${nLir}</b> inside 3D LIR` : 'no sites in 3D LIR/cLIR'}</div>
             </div>
             <div class="controls" style="margin:0">
               ${dirBtns}
               <div class="seg afk-flt" role="group" aria-label="Phosphosite filter">
                 <button type="button" data-pf="near" class="${effFilter === 'near' ? 'on' : ''}">Near interface (${nearList.length})</button>
-                <button type="button" data-pf="direct" class="${effFilter === 'direct' ? 'on' : ''}">Direct cLIR (${directList.length})</button>
+                <button type="button" data-pf="direct" class="${effFilter === 'direct' ? 'on' : ''}">At/near cLIR (${directList.length})</button>
                 <button type="button" data-pf="all" class="${effFilter === 'all' ? 'on' : ''}">All (${meta.enr.length})</button>
               </div>
             </div>
@@ -919,7 +1004,7 @@
       host.innerHTML = `<div class="card-head">
           <div>
             <h2>AlphaFold Kinome · Phosphosites${tipQ('Predicted Ser/Thr kinase-substrate probabilities P(k,s) and site-level trust ETD@10 from Google DeepMind & EMBL-EBI AlphaFold Kinome (Basu et al. 2026), overlaid on this pair\'s LIVIA 3D LIR/cLIR interface.')}</h2>
-            <div class="muted">${esc(d.kinRow.gene)} <span class="afk-tag">${esc(d.kinSum.kinase_group || 'Ser/Thr')} kinase</span> → <b>${esc(d.subRow.gene)}</b> (UniProt ${esc(d.subAcc)}) · ${fmtInt(d.sites.length)} Ser/Thr sites · ${nDirect ? `<b>${nDirect}</b> near 3D cLIR contact` : 'no displayed site within 5 aa of cLIR'}</div>
+            <div class="muted">${esc(d.kinRow.gene)} <span class="afk-tag">${esc(d.kinSum.kinase_group || 'Ser/Thr')} kinase</span> → <b>${esc(d.subRow.gene)}</b> (UniProt ${esc(d.subAcc)}) · ${fmtInt(d.sites.length)} Ser/Thr sites · ${nDirect ? `<b>${nDirect}</b> at/near cLIR (±5 aa)` : 'no displayed site within 5 aa in sequence of cLIR'}</div>
           </div>
           <div class="controls" style="margin:0">
             ${dirBtns}

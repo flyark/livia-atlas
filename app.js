@@ -6961,6 +6961,7 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
         if ($('#iface') && $('#iface')._onResClick) $('#iface')._onResClick(idx, r);
       },
       esc, fmtInt, tipQ, mountSections,
+      edgesFor, testedFor, bandOf, bandLabel, BAND_TXT, BAND_W,
       gone: () => stale(gen),
     }).then((c) => { if (!stale(gen)) _afkPairCtrl = c; }).catch(() => {});
   }
