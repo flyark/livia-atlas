@@ -291,12 +291,12 @@
           <span class="muted">· Top candidate ${esc(sp.reg.label)} Ser/Thr kinases (out of ${selData.kinases.length})</span>
         </div>
         <div class="tbl-wrap"><table class="pt compact" data-enh="1">
-          <thead><tr><th class="c">Rank</th><th>Kinase</th><th>Group / Family</th><th class="n">AFK P(k,s)</th><th class="n">LIVIA Atlas iLIS</th><th>Atlas</th></tr></thead>
+          <thead><tr><th class="c">Rank</th><th>Kinase</th><th>Group / Family</th><th class="n">AFK P(k,s)</th><th class="n">iLIS</th><th>LIVIA Atlas</th></tr></thead>
           <tbody>${top5.map((k, idx) => {
             const cKey = subRow ? `${subRow.key}:${k.kinase_accession}` : '';
             const hit = cKey ? cache.get(cKey) : null;
             let ilisCell = '<span class="muted">Checking…</span>';
-            let pairCell = `<a href="#/${sp.id}/${encodeURIComponent(k.kinase_accession)}">Kinase →</a>`;
+            let pairCell = '<span class="muted">—</span>';
             if (hit) {
               if (hit.tested && Number.isFinite(hit.best)) {
                 const b = bndOf(hit.best);
@@ -307,7 +307,7 @@
                 pairCell = `<a href="#/${sp.id}/${encodeURIComponent(hit.row.key)}">Kinase →</a>`;
               } else {
                 ilisCell = '<span class="muted">Not in Atlas</span>';
-                pairCell = `<a href="https://alphafold.ebi.ac.uk/entry/${esc(k.kinase_accession)}" target="_blank" rel="noopener">AFDB ↗</a>`;
+                pairCell = '<span class="muted">—</span>';
               }
             }
             return `<tr>
@@ -1221,17 +1221,17 @@
               <span class="muted">· Top 10 candidate ${esc(sp.reg.label)} Ser/Thr kinases (out of ${inspectedSite.kinases.length})</span>
             </div>
             <div class="tbl-wrap"><table class="pt compact" data-enh="1">
-              <thead><tr><th class="c">Rank</th><th>Kinase</th><th>Group / Family</th><th class="n">AFK P(k,s)</th><th class="n">LIVIA Atlas iLIS</th><th>Pair page</th></tr></thead>
+              <thead><tr><th class="c">Rank</th><th>Kinase</th><th>Group / Family</th><th class="n">AFK P(k,s)</th><th class="n">iLIS</th><th>LIVIA Atlas</th></tr></thead>
               <tbody>${top10.map((k, idx) => {
                 const hit = partnerLookup.get(k.kinase_accession);
                 const pt = hit && hit.partner;
                 const b = pt ? bandOf(pt.best) : -1;
                 const ilisCell = pt
                   ? `<b style="color:${BAND_TXT[b]};font-weight:${BAND_W[b]}">${pt.best.toFixed(3)}</b> <span class="band b${b}">${bandLabel[b]}</span>`
-                  : `<span class="muted">${hit ? 'Not folded' : 'No Atlas entry'}</span>`;
+                  : `<span class="muted">${hit ? 'Not folded' : 'Not in Atlas'}</span>`;
                 const linkCell = hit
                   ? `<a href="#/${sp.id}/${P.key}/${hit.row.key}">${pt ? 'Open pair →' : esc(hit.row.gene)}</a>`
-                  : `<a href="https://alphafold.ebi.ac.uk/entry/${esc(k.kinase_accession)}" target="_blank" rel="noopener">AFDB ↗</a>`;
+                  : '<span class="muted">—</span>';
                 return `<tr>
                   <td class="c">#${idx + 1}</td>
                   <td><b>${esc(k.kinase_name || k.kinase_accession)}</b> <span class="muted">${esc(k.kinase_accession)}</span></td>
