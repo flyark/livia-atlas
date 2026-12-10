@@ -339,23 +339,6 @@
     return out;
   }
 
-  function buildAf3Json(kinGene, kinSeq, subGene, subSeq) {
-    const clean = (g) => String(g || 'protein').replace(/[^A-Za-z0-9_.-]+/g, '_');
-    return JSON.stringify([{
-      name: `afk_${clean(kinGene)}_${clean(subGene)}_ADP_2MG`,
-      modelSeeds: [1],
-      sequences: [
-        { protein: { id: 'A', sequence: kinSeq } },
-        { protein: { id: 'B', sequence: subSeq } },
-        { ligand: { id: 'C', ccdCodes: ['ADP'] } },
-        { ion: { id: 'D', ccdCodes: ['MG'] } },
-        { ion: { id: 'E', ccdCodes: ['MG'] } },
-      ],
-      dialect: 'alphafoldserver',
-      version: 1,
-    }], null, 2);
-  }
-
   function buildPartnerAccLookup(sp, B) {
     const byKey = new Map((B && B.partners || []).map((p) => [p.id, p]));
     const byAcc = new Map();
@@ -994,11 +977,9 @@
       }
 
       const d = curView;
-      const kinSide = iface[d.kinIdx] || null;
       const subSide = iface[d.subIdx] || null;
       const subLen = (subSide && subSide.len) || d.subRow.clen || d.subRow.len || Math.max(1, ...d.sites.map((s) => s.pos));
       const subSeq = (subSide && subSide.seq) || '';
-      const kinSeq = (kinSide && kinSide.seq) || '';
 
       const enriched = d.sites.map((s) => ({
         ...s,
@@ -1046,7 +1027,6 @@
               <button type="button" data-f="top10" class="${effMode === 'top10' ? 'on' : ''}">Top-10 rank (${top10.length})</button>
               <button type="button" data-f="all" class="${effMode === 'all' ? 'on' : ''}">All (${d.sites.length})</button>
             </div>
-            ${kinSeq && subSeq ? `<button type="button" class="btn afk-hd-right" id="afk-dl-af3" style="padding:0 10px;font-size:12.5px" title="Download an AlphaFold 3 Server JSON for ${esc(d.kinRow.gene)} + ${esc(d.subRow.gene)} with catalytic ADP and 2 Mg²⁺ cofactors">↓ AF3 JSON (ADP+Mg²⁺)</button>` : ''}
           </div>
         </div>
         ${emptyAutoNote}
@@ -1109,18 +1089,6 @@
           if (onSelectRes) onSelectRes(d.subIdx, pos);
         };
       });
-      const dlBtn = host.querySelector('#afk-dl-af3');
-      if (dlBtn) {
-        dlBtn.onclick = () => {
-          const json = buildAf3Json(d.kinRow.gene, kinSeq, d.subRow.gene, subSeq);
-          const u = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
-          const a = document.createElement('a');
-          a.href = u;
-          a.download = `afk_${d.kinRow.gene}_${d.subRow.gene}_af3.json`.replace(/[^\w.-]+/g, '_');
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(u), 3000);
-        };
-      }
       host.hidden = false;
       if (mountSections) mountSections();
       upsertJumpPill(host, {
