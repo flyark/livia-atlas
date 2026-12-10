@@ -2447,7 +2447,8 @@ function lanes(items, x0Of, x1Of) {   // stack overlapping boxes into lanes; ret
 function drawIfaceTracks(cv, tracks) {
   const W = cv.parentElement.clientWidth, pad = 8, gap = 18;
   for (const t of tracks) { t.x = (r) => pad + (r - 1) / t.len * (W - 2 * pad); t.nl = t.doms.length ? lanes(t.doms, (d) => t.x(d.start), (d) => t.x(d.end + 1)) : 0; }
-  const bh = (t) => 22 + t.nl * 15 + (t.nl ? 4 : 0) + 22 + 20;
+  const ph = (t) => (t.psites && t.psites.length) ? 14 : 0;
+  const bh = (t) => 22 + t.nl * 15 + (t.nl ? 4 : 0) + ph(t) + 22 + 20;
   const H = tracks.reduce((s, t) => s + bh(t), 0) + gap * (tracks.length - 1);
   const g = canvasCtx(cv, W, H);
   let y = 0; cv._blocks = []; cv._doms = [];
@@ -2464,6 +2465,17 @@ function drawIfaceTracks(cv, tracks) {
       const s = g.measureText(full).width <= x1 - x0 - 6 ? full : tag && g.measureText(tag).width <= x1 - x0 - 4 ? tag : '';
       if (s) g.fillText(s, x0 + 3, yy + 10); cv._doms.push({ d, x0, x1, y0: yy, y1: yy + 13 }); }
     y += t.nl * 15 + (t.nl ? 4 : 0);
+    const pH = ph(t), pyTop = y;
+    y += pH;
+    if (pH) {
+      for (const s of t.psites) {
+        if (!(s.pos >= 1 && s.pos <= L)) continue;
+        const px = t.x(s.pos) + bw / 2, col = s.col || '#6B21A8';
+        g.strokeStyle = col; g.lineWidth = 1.2; g.beginPath(); g.moveTo(px, y + 2); g.lineTo(px, y - 8); g.stroke();
+        g.beginPath(); g.arc(px, y - 9, 2.4, 0, 2 * Math.PI); g.fillStyle = col; g.fill();
+        g.strokeStyle = '#fff'; g.lineWidth = 0.7; g.stroke();
+      }
+    }
     const by = y;
     if (t.span) {   // a fragment or window on its whole gene: the gene faint, the folded part in the usual gray
       g.fillStyle = '#F2F4F7'; g.fillRect(pad, y + 3, W - 2 * pad, 14);
@@ -2481,7 +2493,7 @@ function drawIfaceTracks(cv, tracks) {
         for (const [x0, x1] of mks) { const xm = (x0 + x1) / 2; g.beginPath(); g.moveTo(xm - 4, y - 5); g.lineTo(xm + 4, y - 5); g.lineTo(xm, y); g.closePath(); g.fill(); }
       }
     }
-    cv._blocks.push({ t, y0: by, y1: by + 20 });
+    cv._blocks.push({ t, y0: pyTop, y1: by + 20 });
     y += 22;
     drawTicks(g, resTicks(L, W - 2 * pad), y, (r) => t.x(r) + bw / 2, W);
     y += 20 + gap;
@@ -2494,7 +2506,8 @@ function drawIfaceTracks(cv, tracks) {
     if (cv._onResHover) cv._onResHover(tracks.indexOf(t), r);
     const st = t.span && (r < t.span[0] || r > t.span[1]) ? 'not in the folded construct' : t.clirSet.has(r) ? 'contact (cLIR)' : t.lirSet.has(r) ? 'interaction (LIR)' : 'not an interaction residue';
     const dom = t.doms.filter((d) => r >= d.start && r <= d.end).map((d) => d.name).join(', ');
-    showTip(`<b>${esc(t.gene)}</b> ${t.seq && t.seq[r - 1] ? t.seq[r - 1] : ''}${r} · ${st}${dom ? `<br>${esc(dom)}` : ''}`, e.clientX, e.clientY); };
+    const ps = t.psByPos && t.psByPos.get(r);
+    showTip(`<b>${esc(t.gene)}</b> ${t.seq && t.seq[r - 1] ? t.seq[r - 1] : ''}${r} · ${st}${ps ? `<br>AFK p-site: <b>${esc((ps.res || '') + ps.pos)}</b> (ETD@10 ${Number(ps.etd).toFixed(2)} · ${esc(ps.label)})` : ''}${dom ? `<br>${esc(dom)}` : ''}`, e.clientX, e.clientY); };
   cv.onmouseleave = () => { cv.style.cursor = ''; if (cv._onResHover) cv._onResHover(-1, 0); hideTip(); };
   cv.onclick = (e) => { if (!cv._onResClick) return; const b = cv.getBoundingClientRect(), x = e.clientX - b.left, yy = e.clientY - b.top;
     const blk = cv._blocks.find((k) => yy >= k.y0 - 4 && yy <= k.y1 + 4); if (!blk) return;
@@ -2514,7 +2527,7 @@ function fitSeq(f) {
 }
 function fitSeqs(root) { root.querySelectorAll('.seq-flow').forEach((f) => { fitSeq(f); if (SEQFIT) SEQFIT.observe(f); }); }
 // One sequence as a continuous, searchable flow in 10-residue groups (position numbers are CSS, not text), as clip.html.
-function seqPanel(label, seq, lir, clir, col, len, span) {   // span: the folded part of a longer gene; the rest is dimmed
+function seqPanel(label, seq, lir, clir, col, len, span, psByPos) {   // span: the folded part of a longer gene; the rest is dimmed
   const ext = span ? `residues ${fmtInt(span[0])}–${fmtInt(span[1])} of ${fmtInt(len)}` : `${fmtInt(len || seq.length)} residues`;
   const head = `<div class="seqh"><b style="color:${chainTxt(col.clir)}">${esc(label)}</b> <span class="muted">${ext} · ${lir.length} interaction · ${clir.length} contact</span></div>`;
   if (!seq || (len && seq.length !== len)) return head + '<p class="muted" style="margin:6px 0 0">The predicted sequence is not available for this construct.</p>';
@@ -2522,9 +2535,13 @@ function seqPanel(label, seq, lir, clir, col, len, span) {   // span: the folded
   for (let i = 0; i < seq.length; i++) {
     if (i % 10 === 0) { if (i) body += '</span><wbr>'; const n = Math.min(i + 10, seq.length);   // a 1–2 residue last group: its number runs right, clear of the one before
       body += `<span class="g10${n - i < 3 ? ' tail' : ''}" data-n="${n}">`; }
-    const r = i + 1, ch = seq[i];
-    body += C.has(r) ? `<span class="c" data-r="${r}" style="background:${chainTxt(col.clir)}">${ch}</span>` : L.has(r) ? `<span class="l" data-r="${r}" style="background:${col.lir}">${ch}</span>`
-      : span && (r < span[0] || r > span[1]) ? `<span class="out" data-r="${r}">${ch}</span>` : `<span data-r="${r}">${ch}</span>`;
+    const r = i + 1, ch = seq[i], ps = psByPos && psByPos.get(r);
+    const cls = []; let sty = '';
+    if (C.has(r)) { cls.push('c'); sty += `background:${chainTxt(col.clir)};`; }
+    else if (L.has(r)) { cls.push('l'); sty += `background:${col.lir};`; }
+    else if (span && (r < span[0] || r > span[1])) cls.push('out');
+    if (ps) { cls.push('ps'); sty += `--ps-col:${ps.col};`; }
+    body += `<span${cls.length ? ` class="${cls.join(' ')}"` : ''} data-r="${r}"${sty ? ` style="${sty}"` : ''}>${ch}</span>`;
   }
   return head + `<div class="seq-flow">${body}</span></div>`;
 }
@@ -2552,10 +2569,18 @@ async function ifaceView(host, { sp, P, O, pred, B, canvasId, foldSeq }) {
   const T = [{ gene: P.gene, name: q.name, label: q.label, len: q.len, span: q.span, own: q.own, lir: qL, clir: qC, lirSet: new Set(qL), clirSet: new Set(qC), col: (host._cols || PAIR_COL).q, doms: [] },
     { gene: O.gene, name: o.name, label: o.label, len: o.len, span: o.span, own: o.own, lir: pL, clir: pC, lirSet: new Set(pL), clirSet: new Set(pC), col: (host._cols || PAIR_COL).p, doms: [] }];
   let paint = null;   // the sequence panels, once their sequences are read
+  const syncPs = () => {
+    for (let i = 0; i < 2; i++) {
+      const list = (host._showPs && host._psSites && host._psSites[i]) ? host._psSites[i] : null;
+      T[i].psites = list;
+      T[i].psByPos = list && list.length ? new Map(list.map((s) => [s.pos, s])) : null;
+    }
+  };
   cv._onResHover = (idx, r) => { if (host._onResHover) host._onResHover(idx, r); };
   cv._onResClick = (idx, r) => { if (host._onResClick) host._onResClick(idx, r); };
-  host._recolor = () => { const c = host._cols || PAIR_COL; T[0].col = c.q; T[1].col = c.p; host._redraw(); if (paint) paint(); };   // the pair page's Palette changed (its 3D card)
+  host._recolor = () => { const c = host._cols || PAIR_COL; T[0].col = c.q; T[1].col = c.p; syncPs(); host._redraw(); if (paint) paint(); };   // the pair page's Palette changed (its 3D card)
   host._redraw = () => drawIfaceTracks(cv, T);
+  syncPs();
   host._redraw();
   attachExport(canvasId, `atlas_${P.gene}_vs_${O.gene}_residues`, host._redraw);
   const ownSeq = (s) => [B.seqs.get(s.name), ((B.cons && B.cons.get(s.name)) || {}).seq].find((q) => q && q.length === s.len) || B.seqs.get(s.name) || '';   // the one of the folded length
@@ -2564,9 +2589,9 @@ async function ifaceView(host, { sp, P, O, pred, B, canvasId, foldSeq }) {
   if (host._tok !== tok) return;
   T[0].seq = qs; T[1].seq = os;
   if (host._onIface) host._onIface(T, pred);   // the 3D card of the pair page: the same residues on each protein's own model
-  const panels = host.querySelectorAll('.seqp'), fold = host.querySelector('.seqfold');
+  const panels = host.querySelectorAll('.seqpanels .seqp'), fold = host.querySelector('.seqfold');
   if (fold) fold.addEventListener('toggle', () => { host._seqOpen = fold.open; if (fold.open && paint) paint(); });   // the panels fit their width only when shown
-  paint = () => { const c = host._cols || PAIR_COL; panels[0].innerHTML = seqPanel(q.label, qs, qL, qC, c.q, T[0].len, q.span); panels[1].innerHTML = seqPanel(o.label, os, pL, pC, c.p, T[1].len, o.span); fitSeqs(panels[0]); fitSeqs(panels[1]); };
+  paint = () => { syncPs(); const c = host._cols || PAIR_COL; panels[0].innerHTML = seqPanel(q.label, qs, qL, qC, c.q, T[0].len, q.span, T[0].psByPos); panels[1].innerHTML = seqPanel(o.label, os, pL, pC, c.p, T[1].len, o.span, T[1].psByPos); fitSeqs(panels[0]); fitSeqs(panels[1]); };
   paint();
   [0, 1].forEach((idx) => {
     const pEl = panels[idx]; if (!pEl) return;
@@ -2577,7 +2602,8 @@ async function ifaceView(host, { sp, P, O, pred, B, canvasId, foldSeq }) {
       if (host._onResHover) host._onResHover(idx, r);
       const st = t.span && (r < t.span[0] || r > t.span[1]) ? 'not in the folded construct' : t.clirSet.has(r) ? 'contact (cLIR)' : t.lirSet.has(r) ? 'interaction (LIR)' : 'not an interaction residue';
       const dom = t.doms.filter((d) => r >= d.start && r <= d.end).map((d) => d.name).join(', ');
-      showTip(`<b>${esc(t.gene)}</b> ${t.seq && t.seq[r - 1] ? t.seq[r - 1] : ''}${r} · ${st}${dom ? `<br>${esc(dom)}` : ''}`, ev.clientX, ev.clientY);
+      const ps = t.psByPos && t.psByPos.get(r);
+      showTip(`<b>${esc(t.gene)}</b> ${t.seq && t.seq[r - 1] ? t.seq[r - 1] : ''}${r} · ${st}${ps ? `<br>AFK p-site: <b>${esc((ps.res || '') + ps.pos)}</b> (ETD@10 ${Number(ps.etd).toFixed(2)} · ${esc(ps.label)})` : ''}${dom ? `<br>${esc(dom)}` : ''}`, ev.clientX, ev.clientY);
     };
     pEl.onmouseleave = () => { hideTip(); if (host._onResHover) host._onResHover(-1, 0); };
     pEl.onclick = (ev) => {
@@ -6307,7 +6333,7 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
     <div class="card" id="c-pair-2d" hidden></div>
     <div class="card" id="c-pair-res"><div class="card-head"><h2>Interaction residues</h2><div class="controls" style="margin:0"><label class="xt" title="mark a residue, range (10-19), comma-separated spans or motif on ${esc(P.gene)}">${esc(P.gene)} res <input type="text" id="pair-res-a" placeholder="10-19 or motif" spellcheck="false" autocomplete="off" style="width:124px" value="${esc(hasResQ(parseRes(hqP.get('resA'))) ? resLabel(parseRes(hqP.get('resA'))) : '')}"></label><label class="xt" title="mark a residue, range (10-19), comma-separated spans or motif on ${esc(O.gene)}">${esc(O.gene)} res <input type="text" id="pair-res-b" placeholder="10-19 or motif" spellcheck="false" autocomplete="off" style="width:124px" value="${esc(hasResQ(parseRes(hqP.get('resB'))) ? resLabel(parseRes(hqP.get('resB'))) : '')}"></label><select id="model-pick" aria-label="Model" style="font:13px var(--sans);padding:5px 8px;border:1px solid var(--line);border-radius:7px">${rowsP.map((p, i) =>
         `<option value="${i}">${esc(lab(p))}${consSet.has(p) && !consOnly ? ' (construct)' : ''} · rank ${tRank(p)}${Number.isFinite(p.model) ? ` · model ${p.model}` : ''} · iLIS ${fmtNum(p.iLIS, 3)}</option>`).join('')}</select></div></div>
-      <div class="legend" id="iface-key" style="margin:2px 0 12px"></div>
+      <div class="iface-key-bar"><div class="legend" id="iface-key"></div><label class="iface-ps-ctl" id="pair-iface-ps-wrap" hidden title="Overlay AlphaFold Kinome Ser/Thr phosphosites (colored by ETD@10 trust tier: purple Very High, teal High, amber Medium, slate Low) on tracks and sequences"><input type="checkbox" id="pair-iface-ps"><span class="iface-ps-dot"></span>p-sites</label></div>
       <p class="res-look" id="pair-res-look" hidden></p>
       <div id="iface"></div></div>
     <div class="card" id="c-pair-afk" hidden></div>${O0 && O0.key !== P.key ? `
@@ -6322,6 +6348,13 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
   if (consB) consB.onclick = () => setCons(consB.getAttribute('aria-expanded') !== 'true');
   const pdqB = $('#models-pdq'); if (pdqB) pdqB.onclick = () => { const on = pdqB.getAttribute('aria-expanded') !== 'true'; app.querySelector('.models').classList.toggle('show-pdq', on); pdqB.setAttribute('aria-expanded', String(on));
     pdqB.textContent = on ? 'Hide pDockQ, LIpDockQ, pDockQ2 and LIpDockQ2' : 'Show pDockQ, LIpDockQ, pDockQ2 and LIpDockQ2'; };
+  const pairPsCb = $('#pair-iface-ps');
+  if (pairPsCb) {
+    pairPsCb.onchange = () => {
+      const f = $('#iface');
+      if (f) { f._showPs = pairPsCb.checked; if (f._recolor) f._recolor(); }
+    };
+  }
   let curModelIdx = rowsP.indexOf(best), RESA = parseRes(hqP.get('resA')), RESB = parseRes(hqP.get('resB')), pairResScrolled = false;
   const syncPairUrl = () => {
     const [path, qs] = location.hash.split('?'), u = new URLSearchParams(qs || '');
@@ -6962,6 +6995,16 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
       },
       esc, fmtInt, tipQ, mountSections,
       edgesFor, testedFor, bandOf, bandLabel, BAND_TXT, BAND_W,
+      onSites: (bySide) => {
+        if (stale(gen) || !Array.isArray(bySide)) return;
+        const f = $('#iface');
+        if (!f) return;
+        f._psSites = bySide;
+        const hasAny = bySide.some((a) => a && a.length > 0);
+        const wrap = $('#pair-iface-ps-wrap');
+        if (wrap) wrap.hidden = !hasAny;
+        if (f._showPs && f._recolor) f._recolor();
+      },
       gone: () => stale(gen),
     }).then((c) => { if (!stale(gen)) _afkPairCtrl = c; }).catch(() => {});
   }
