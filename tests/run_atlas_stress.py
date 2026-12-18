@@ -156,17 +156,49 @@ def probe_upstreams() -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     for name, url, expect_codes, extra_hdr in probes:
         t0 = time.time()
-        try:
-            hdrs = {"User-Agent": UA, **extra_hdr}
-            req = urllib.request.Request(url, headers=hdrs)
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                resp.read(256)
-                code = resp.status
-                results.append({"name": name, "url": url, "status": code, "ok": code in expect_codes, "ms": round((time.time() - t0) * 1000)})
-        except urllib.error.HTTPError as e:
-            results.append({"name": name, "url": url, "status": e.code, "ok": e.code in expect_codes, "ms": round((time.time() - t0) * 1000)})
-        except Exception as e:
-            results.append({"name": name, "url": url, "status": f"ERR:{e}", "ok": False, "ms": round((time.time() - t0) * 1000)})
+        last_entry: dict[str, Any] = {"name": name, "url": url, "status": "ERR:no attempt", "ok": False, "ms": 0, "attempts": 0}
+        hdrs = {"User-Agent": UA, **extra_hdr}
+        for attempt in range(1, 4):
+            try:
+                req = urllib.request.Request(url, headers=hdrs)
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    resp.read(256)
+                    code = resp.status
+                    ok = code in expect_codes
+                    last_entry = {
+                        "name": name,
+                        "url": url,
+                        "status": code,
+                        "ok": ok,
+                        "ms": round((time.time() - t0) * 1000),
+                        "attempts": attempt,
+                    }
+                    if ok:
+                        break
+            except urllib.error.HTTPError as e:
+                ok = e.code in expect_codes
+                last_entry = {
+                    "name": name,
+                    "url": url,
+                    "status": e.code,
+                    "ok": ok,
+                    "ms": round((time.time() - t0) * 1000),
+                    "attempts": attempt,
+                }
+                if ok:
+                    break
+            except Exception as e:
+                last_entry = {
+                    "name": name,
+                    "url": url,
+                    "status": f"ERR:{e}",
+                    "ok": False,
+                    "ms": round((time.time() - t0) * 1000),
+                    "attempts": attempt,
+                }
+            if attempt < 3:
+                time.sleep(1.5)
+        results.append(last_entry)
     return results
 
 
@@ -407,6 +439,11 @@ def main() -> int:
                         "--enable-unsafe-swiftshader",
                         "--ignore-gpu-blocklist",
                     ]
+                elif eng == "firefox":
+                    launch_kw["firefox_user_prefs"] = {
+                        "webgl.force-enabled": True,
+                        "webgl.disabled": False,
+                    }
                 browser = launcher.launch(**launch_kw)
                 try:
                     for cname, cfn in cases:
