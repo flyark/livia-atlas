@@ -17,6 +17,7 @@ import argparse
 import http.server
 import json
 import mimetypes
+import os
 import socketserver
 import threading
 import time
@@ -452,6 +453,9 @@ def main() -> int:
                         tag = "PASS" if res["status"] == "PASS" else "FAIL"
                         msg = res.get("detail") if tag == "PASS" else res.get("error", "")
                         print(f"[{tag}] {eng:8s} | {cname:32s} | {res['ms']:5d} ms | {msg}")
+                        if tag == "FAIL" and os.environ.get("GITHUB_ACTIONS") == "true":
+                            clean_msg = str(msg).replace("\r", " ").replace("\n", " ")
+                            print(f"::error::[{eng}/{cname}] {clean_msg}")
                 finally:
                     browser.close()
 
