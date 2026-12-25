@@ -134,7 +134,41 @@ def start_local_server() -> tuple[_ReusableTCPServer, str]:
     return srv, f"http://127.0.0.1:{port}/livia-atlas/"
 
 
+def _try_probe(url: str, expect_codes: set[int], extra_hdr: dict[str, str], retries: int = 3) -> tuple[bool, Any, int]:
+    hdrs = {"User-Agent": UA, **extra_hdr}
+    last_status: Any = "ERR:no attempt"
+    ok = False
+    attempts = 0
+    for attempt in range(1, retries + 1):
+        attempts = attempt
+        try:
+            req = urllib.request.Request(url, headers=hdrs)
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                resp.read(256)
+                code = resp.status
+                last_status = code
+                ok = code in expect_codes
+                if ok:
+                    return True, last_status, attempts
+        except urllib.error.HTTPError as e:
+            last_status = e.code
+            ok = e.code in expect_codes
+            if ok:
+                return True, last_status, attempts
+        except Exception as e:
+            last_status = f"ERR:{e}"
+            ok = False
+        if attempt < retries:
+            time.sleep(1.5)
+    return ok, last_status, attempts
+
+
 def probe_upstreams() -> list[dict[str, Any]]:
+    relay_hdr = {"Origin": "https://flyark.github.io", "Referer": "https://flyark.github.io/livia-atlas/"}
+    ebi_relays = [
+        ("livia-proxy.pages.dev", "https://livia-proxy.pages.dev/?afdbArchive=pandemic_prep/chunk_0.tar&range=0-511"),
+        ("livia-proxy.flyark.workers.dev", "https://livia-proxy.flyark.workers.dev/?afdbArchive=pandemic_prep/chunk_0.tar&range=0-511"),
+    ]
     probes = [
         ("atlas_pages_root", "https://flyark.github.io/livia-atlas/", {200}, {}),
         ("atlas_data_root", "https://flyark.github.io/livia-atlas-data/", {200}, {}),
@@ -143,13 +177,13 @@ def probe_upstreams() -> list[dict[str, Any]]:
             "livia_proxy_pages_s3",
             "https://livia-proxy.pages.dev/?predictome=data_split_00.tar&range=0-511",
             {206},
-            {"Origin": "https://flyark.github.io", "Referer": "https://flyark.github.io/livia-atlas/"},
+            relay_hdr,
         ),
         (
             "livia_proxy_workers_s3",
             "https://livia-proxy.flyark.workers.dev/?predictome=data_split_00.tar&range=0-511",
             {206},
-            {"Origin": "https://flyark.github.io", "Referer": "https://flyark.github.io/livia-atlas/"},
+            relay_hdr,
         ),
         ("ebi_afdb_nvda_dir", "https://ftp.ebi.ac.uk/pub/databases/alphafold/collaborations/nvda/", {200}, {}),
         ("flyrnai_flypredictome_web", "https://www.flyrnai.org/tools/fly_predictome/web/", {200}, {}),
@@ -157,49 +191,26 @@ def probe_upstreams() -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     for name, url, expect_codes, extra_hdr in probes:
         t0 = time.time()
-        last_entry: dict[str, Any] = {"name": name, "url": url, "status": "ERR:no attempt", "ok": False, "ms": 0, "attempts": 0}
-        hdrs = {"User-Agent": UA, **extra_hdr}
-        for attempt in range(1, 4):
-            try:
-                req = urllib.request.Request(url, headers=hdrs)
-                with urllib.request.urlopen(req, timeout=15) as resp:
-                    resp.read(256)
-                    code = resp.status
-                    ok = code in expect_codes
-                    last_entry = {
-                        "name": name,
-                        "url": url,
-                        "status": code,
-                        "ok": ok,
-                        "ms": round((time.time() - t0) * 1000),
-                        "attempts": attempt,
-                    }
-                    if ok:
-                        break
-            except urllib.error.HTTPError as e:
-                ok = e.code in expect_codes
-                last_entry = {
-                    "name": name,
-                    "url": url,
-                    "status": e.code,
-                    "ok": ok,
-                    "ms": round((time.time() - t0) * 1000),
-                    "attempts": attempt,
-                }
-                if ok:
+        ok, status, attempts = _try_probe(url, expect_codes, extra_hdr, retries=3)
+        if not ok and name == "ebi_afdb_nvda_dir":
+            # Mirror app.js production fallback: if direct ftp.ebi.ac.uk drops TCP, accept live EBI archive via livia-proxy
+            direct_status = status
+            for relay_name, relay_url in ebi_relays:
+                r_ok, r_status, r_att = _try_probe(relay_url, {206}, relay_hdr, retries=2)
+                attempts += r_att
+                if r_ok:
+                    ok = True
+                    status = f"206 via {relay_name} (direct: {direct_status})"
                     break
-            except Exception as e:
-                last_entry = {
-                    "name": name,
-                    "url": url,
-                    "status": f"ERR:{e}",
-                    "ok": False,
-                    "ms": round((time.time() - t0) * 1000),
-                    "attempts": attempt,
-                }
-            if attempt < 3:
-                time.sleep(1.5)
-        results.append(last_entry)
+                status = f"direct: {direct_status}; {relay_name}: {r_status}"
+        results.append({
+            "name": name,
+            "url": url,
+            "status": status,
+            "ok": ok,
+            "ms": round((time.time() - t0) * 1000),
+            "attempts": attempts,
+        })
     return results
 
 
