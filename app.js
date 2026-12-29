@@ -314,17 +314,27 @@ function trackLoad(what, job, kind = 'read') {   // kind 'read': a data read, sh
   const id = ++LOADN; if (kind === 'read') LOADFAIL = ''; LOADS.set(id, { what, kind, t0: Date.now() }); if (!LOADT) LOADT = setInterval(paintLoads, 1000); paintLoads();
   return job.then((v) => { LOADS.delete(id); paintLoads(); return v; }, (e) => { LOADS.delete(id); if (kind === 'read') LOADFAIL = e.message; paintLoads(); throw e; });
 }
-async function rangeRead(url, range, ms = 25000, tries = 2) {   // → the bytes of one Range read, or null when the host did not answer 206
+async function rangeRead(url, range, ms = 25000, tries = 2, opts = null) {   // → the bytes of one Range read, or null when the host did not answer 206
+  const abortOnHostDown = Boolean(opts && opts.abortOnHostDown && isExternalPrimary(url));
+  const h = abortOnHostDown ? hostOf(url) : '';
   for (let i = 1; ; i++) {
+    if (abortOnHostDown && isDown(url)) throw Object.assign(new Error('Primary server temporarily unreachable.'), { timeout: true, netFail: true, hostDown: true });
     const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
+    let set = null;
+    if (abortOnHostDown && h) { set = HOST_INFLIGHT.get(h); if (!set) { set = new Set(); HOST_INFLIGHT.set(h, set); } set.add(ac); }
     try {
       const res = await fetch(url, { headers: { Range: range }, signal: ac.signal });
       if (res.status >= 500) { try { if (res.body) res.body.cancel(); } catch (e) { /* nothing to cancel */ } throw Object.assign(new Error(`Server temporarily unavailable (HTTP ${res.status}).`), { netFail: true, timeout: true, status: res.status }); }
       if (res.status !== 206) { try { if (res.body) res.body.cancel(); } catch (e) { /* nothing to cancel */ } return null; }
       return await res.arrayBuffer();   // the body under the same clock: a read can stall after the headers
-    } catch (e) { if (i >= tries) throw Object.assign(new Error(e.name === 'AbortError' ? 'The data did not load in time (tried twice). It usually works again within a few minutes.'   // our 45 s clock ran out
-      : 'The data could not be read: the connection failed or the server refused it (tried twice). It usually works again within a few minutes.'), { timeout: true, netFail: true }); }
-    finally { clearTimeout(t); }
+    } catch (e) {
+      if (i >= tries || (abortOnHostDown && isDown(url))) throw Object.assign(new Error(e.name === 'AbortError' ? 'The data did not load in time (tried twice). It usually works again within a few minutes.'
+        : 'The data could not be read: the connection failed or the server refused it (tried twice). It usually works again within a few minutes.'), { timeout: true, netFail: true });
+    } finally {
+      clearTimeout(t);
+      if (set) { set.delete(ac); if (!set.size) HOST_INFLIGHT.delete(h); }
+    }
+    await new Promise((r) => setTimeout(r, 700 * i));
   }
 }
 const zkey = (u) => `?z=${encodeURIComponent((u || '').split('/').slice(-2).join('/'))}`;   // the offsets are read for one zip: a new zip address is a new offsets address, so no cached map outlives its zip
@@ -332,8 +342,16 @@ const zkey = (u) => `?z=${encodeURIComponent((u || '').split('/').slice(-2).join
 // outage, a bot check), the same files are read from their archived copy on Zenodo (zip.fallback, with its own offsets when its
 // bytes differ), and the server is skipped for ten minutes so later reads do not wait on it again. Its first try waits
 // 12 s plus 1 s per 100 KB of the read, so a large bundle on a slow line does not count as an outage.
-const HOST_DOWN = new Map(), hostOf = (u) => { try { return new URL(u).host; } catch (e) { return ''; } };
+const HOST_DOWN = new Map(), HOST_INFLIGHT = new Map(), hostOf = (u) => { try { return new URL(u).host; } catch (e) { return ''; } };
+const isExternalPrimary = (u) => { const h = hostOf(u); return Boolean(h && h !== location.host && !/zenodo\.org$/i.test(h)); };
 const isDown = (u) => (HOST_DOWN.get(hostOf(u)) || 0) > Date.now();
+function markHostDown(u) {
+  const h = hostOf(u);
+  if (!h || !isExternalPrimary(u)) return;
+  HOST_DOWN.set(h, Date.now() + 600000);
+  const set = HOST_INFLIGHT.get(h);
+  if (set) { HOST_INFLIGHT.delete(h); for (const ac of set) { try { ac.abort(); } catch (_e) {} } }
+}
 async function offAt(ds, path, zurl, rel) {   // a bundle's [offset, length] in one zip: the screen's map, or its shard (files.offsetShards: <map>/<last two characters of the name>.json)
   let k = path, u = new URL(path, location.href).href;
   // A UniProt entry name (DONS_HUMAN) is keyed by the part before its species mnemonic, as in build/offsets_shards.py: by its last
@@ -347,23 +365,51 @@ async function screenFile(ds, rel) {
   const z = ds.reg.zip;
   if (!z) {
     const fUrl = new URL(rel.split('/').map(encodeURIComponent).join('/'), ds.manifest.bundleBase || ds.base).href;
+    const extPrimary = isExternalPrimary(fUrl);
+    if (extPrimary && isDown(fUrl)) throw Object.assign(new Error('The screen server is temporarily unreachable. Please try again shortly.'), { netFail: true, timeout: true });
     let res;
-    try { res = await fetch(fUrl); }
-    catch (_e) { throw Object.assign(new Error('The screen server is temporarily unreachable. Please try again shortly.'), { netFail: true, timeout: true }); }
+    if (extPrimary) {
+      const h = hostOf(fUrl), ac = new AbortController(), t = setTimeout(() => ac.abort(), 8000);
+      let set = HOST_INFLIGHT.get(h); if (!set) { set = new Set(); HOST_INFLIGHT.set(h, set); } set.add(ac);
+      try { res = await fetch(fUrl, { signal: ac.signal }); }
+      catch (_e) { markHostDown(fUrl); throw Object.assign(new Error('The screen server is temporarily unreachable. Please try again shortly.'), { netFail: true, timeout: true }); }
+      finally { clearTimeout(t); set.delete(ac); if (!set.size) HOST_INFLIGHT.delete(h); }
+    } else {
+      try { res = await fetch(fUrl); }
+      catch (_e) { throw Object.assign(new Error('The screen server is temporarily unreachable. Please try again shortly.'), { netFail: true, timeout: true }); }
+    }
     if (res.status === 404) return null;
-    if (!res.ok) throw Object.assign(new Error(res.status >= 500 ? 'The screen server is temporarily unreachable. Please try again shortly.' : `The screen data could not be loaded (HTTP ${res.status}).`), { netFail: res.status >= 500, timeout: res.status >= 500, status: res.status });
+    if (!res.ok) {
+      if (extPrimary && res.status >= 500) markHostDown(fUrl);
+      throw Object.assign(new Error(res.status >= 500 ? 'The screen server is temporarily unreachable. Please try again shortly.' : `The screen data could not be loaded (HTTP ${res.status}).`), { netFail: res.status >= 500, timeout: res.status >= 500, status: res.status });
+    }
     res._usedFallback = false;
     return res;
   }
   const rng = (at) => `bytes=${at[0]}-${at[0] + at[1] - 1}`, fb = z.fallback || (z.zenodo ? { url: z.zenodo } : null);
   const url = DEV && z.dev ? new URL(z.dev, location.href).href : z.url;
+  const extPrimary = url === z.url && isExternalPrimary(url);
   let usedFb = false;
-  const fromFb = async () => { usedFb = true; const at = await offAt(ds, fb.offsets || z.offsets, fb.offsets ? fb.url : z.url, rel); return at ? rangeRead(fb.url, rng(at)) : null; };
+  const fromFb = async () => { usedFb = true; const at = await offAt(ds, fb.offsets || z.offsets, fb.offsets ? fb.url : z.url, rel); return at ? rangeRead(fb.url, rng(at), 25000, 3) : null; };
   let read;
-  if (fb && url === z.url && isDown(url)) read = fromFb();
-  else { const at = await offAt(ds, z.offsets, z.url, rel); if (!at) return null;
-    read = !fb || url !== z.url ? rangeRead(url, rng(at))
-      : rangeRead(url, rng(at), Math.min(20000, 10000 + Math.round(at[1] / 200)), 1).catch(() => null).then((v) => { if (v) return v; HOST_DOWN.set(hostOf(url), Date.now() + 600000); return fromFb(); }); }
+  if (extPrimary && isDown(url)) {
+    if (fb) read = fromFb();
+    else throw Object.assign(new Error('The screen server is temporarily unreachable. Please try again shortly.'), { netFail: true, timeout: true });
+  } else {
+    const at = await offAt(ds, z.offsets, z.url, rel);
+    if (!at) return null;
+    if (extPrimary && isDown(url)) {
+      if (fb) read = fromFb();
+      else throw Object.assign(new Error('The screen server is temporarily unreachable. Please try again shortly.'), { netFail: true, timeout: true });
+    } else if (!extPrimary) {
+      read = rangeRead(url, rng(at));
+    } else {
+      const probeMs = Math.min(12000, 7000 + Math.round(at[1] / 250));
+      read = fb
+        ? rangeRead(url, rng(at), probeMs, 1, { abortOnHostDown: true }).catch(() => null).then((v) => { if (v) return v; markHostDown(url); return fromFb(); })
+        : rangeRead(url, rng(at), probeMs, 1, { abortOnHostDown: true }).catch((err) => { markHostDown(url); throw err; }).then((v) => { if (v) return v; markHostDown(url); return null; });
+    }
+  }
   const buf = await trackLoad('data', read);
   if (!buf) return null;
   const resp = new Response(buf);
@@ -3902,6 +3948,23 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
       $('#clip-sub').textContent = msg;
       const ans = $('#sites-answer'); if (ans) ans.innerHTML = `<span class="muted">${esc(msg)}</span>`;
       const pb = $('#c-partners'); if (pb && e && e.netFail) pb.insertAdjacentHTML('afterbegin', `<div class="caveat-slim" role="alert"><b>⚠</b> ${esc(msg)} <button type="button" class="btn" onclick="location.reload()" style="margin-left:8px;padding:1px 8px;font-size:12px">Try again</button></div>`);
+      ATLAS_STATE = {
+        view: 'protein',
+        isReady: () => true,
+        clusteringReady: () => true,
+        structureReady: () => true,
+        queryRegion: null,
+        inspect: () => ({
+          view: 'protein',
+          hash: location.hash,
+          title: document.title,
+          species: { id: sp.id, label: sp.reg.label, taxon: sp.reg.taxon },
+          protein: { key: P.key, gene: P.gene, acc: P.acc || null },
+          error: msg,
+          fallbackUsed: true,
+          clip: null,
+        }),
+      };
     }
     return;
   }
@@ -7028,6 +7091,8 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
   };
   const lookupL2dInSource = async (src, seqA, seqB) => {
     if (!window.L2D) return null;
+    const primaryDown = isExternalPrimary(src.url) && isDown(src.url);
+    if (primaryDown && !src.fallback) return null;
     const keys = src.keysUrl ? await readL2dKeys(src.keysUrl) : null;
     if (stale(gen)) return null;
     const toList = (v) => (Array.isArray(v) ? v : typeof v === 'string' && v ? [v] : []);
@@ -7044,14 +7109,18 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
       const hsA = hashesFor(P), hsB = hashesFor(O);
       for (const ha of hsA) {
         for (const hb of hsB) {
-          const dec = await L2D.fetchPairByHashWithFallback(src.url, src.fallback, ha, hb).catch(() => null);
+          const dec = primaryDown
+            ? await L2D.fetchPairByHash(src.fallback, ha, hb).catch(() => null)
+            : await L2D.fetchPairByHashWithFallback(src.url, src.fallback, ha, hb).catch(() => null);
           if (stale(gen)) return null;
           if (dec && dec.n > 0) return dec;
         }
       }
     }
     if (seqA && seqB) {
-      const dec = await L2D.fetchPairWithFallback(src.url, src.fallback, seqA, seqB).catch(() => null);
+      const dec = primaryDown
+        ? await L2D.fetchPair(src.fallback, seqA, seqB).catch(() => null)
+        : await L2D.fetchPairWithFallback(src.url, src.fallback, seqA, seqB).catch(() => null);
       if (stale(gen)) return null;
       if (dec && dec.n > 0) return dec;
     }

@@ -404,32 +404,45 @@ def case_audit_consistency_invariants(page, base_url: str) -> str:
     sc = page.evaluate("() => fetch('data/showcase.json').then(r => r.json())")
     by_key = {s["key"]: s for s in sc.get("slides", []) if s.get("kind") != "virus"}
 
+    def _load_protein_for_audit(target_hash: str, expected_key: str) -> dict[str, Any]:
+        page.goto(base_url + target_hash, wait_until="domcontentloaded")
+        wait_js = """(ek) => window.LIVIA_ATLAS
+            && window.LIVIA_ATLAS.status().clusteringReady === true
+            && ((window.LIVIA_ATLAS.inspect().protein || {}).key === ek)"""
+        page.wait_for_function(wait_js, arg=expected_key, timeout=50000)
+        insp = page.evaluate("() => window.LIVIA_ATLAS.inspect()")
+        if insp.get("error"):
+            page.reload(wait_until="domcontentloaded")
+            page.wait_for_function(wait_js, arg=expected_key, timeout=50000)
+            insp = page.evaluate("() => window.LIVIA_ATLAS.inspect()")
+        return insp
+
     # 2. Check TP53 showcase == live detail page
-    page.goto(base_url + "#/human/P04637", wait_until="domcontentloaded")
-    page.wait_for_function("() => window.LIVIA_ATLAS && window.LIVIA_ATLAS.status().clusteringReady === true", timeout=45000)
-    tp_insp = page.evaluate("() => window.LIVIA_ATLAS.inspect()")
+    tp_insp = _load_protein_for_audit("#/human/P04637", "P04637")
     tp_clip = tp_insp.get("clip")
     tp_fb = bool(tp_insp.get("fallbackUsed"))
     tp_sc = by_key["P04637"]
     if tp_fb:
-        assert tp_clip and tp_clip["partnersPass"] in (tp_sc["partners"], 385), f"TP53 fallback mismatch: {tp_clip}"
+        assert tp_clip and tp_clip["partnersPass"] in (tp_sc["partners"], 385), (
+            f"TP53 fallback mismatch: {tp_clip} insp_err={tp_insp.get('error')}"
+        )
     else:
         assert tp_clip and tp_clip["k"] == tp_sc["k"] and tp_clip["partnersPass"] == tp_sc["partners"] and tp_clip["preds"] == tp_sc["preds"], (
-            f"TP53 showcase mismatch: showcase=({tp_sc['k']},{tp_sc['partners']},{tp_sc['preds']}) vs detail={tp_clip}"
+            f"TP53 showcase mismatch: showcase=({tp_sc['k']},{tp_sc['partners']},{tp_sc['preds']}) vs detail={tp_clip} insp_err={tp_insp.get('error')}"
         )
 
     # 3. Check yki showcase == live detail page, BioGRID unit/scope reconciliation, and Network 100-of-122 banner
-    page.goto(base_url + "#/fly/FBgn0034970", wait_until="domcontentloaded")
-    page.wait_for_function("() => window.LIVIA_ATLAS && window.LIVIA_ATLAS.status().clusteringReady === true", timeout=45000)
-    yk_insp = page.evaluate("() => window.LIVIA_ATLAS.inspect()")
+    yk_insp = _load_protein_for_audit("#/fly/FBgn0034970", "FBgn0034970")
     yk_clip = yk_insp.get("clip")
     yk_fb = bool(yk_insp.get("fallbackUsed"))
     yk_sc = by_key["FBgn0034970"]
     if yk_fb:
-        assert yk_clip and yk_clip["partnersPass"] in (yk_sc["partners"], 120), f"yki fallback mismatch: {yk_clip}"
+        assert yk_clip and yk_clip["partnersPass"] in (yk_sc["partners"], 120), (
+            f"yki fallback mismatch: {yk_clip} insp_err={yk_insp.get('error')}"
+        )
     else:
         assert yk_clip and yk_clip["k"] == yk_sc["k"] and yk_clip["partnersPass"] == yk_sc["partners"] and yk_clip["preds"] == yk_sc["preds"], (
-            f"yki showcase mismatch: showcase=({yk_sc['k']},{yk_sc['partners']},{yk_sc['preds']}) vs detail={yk_clip}"
+            f"yki showcase mismatch: showcase=({yk_sc['k']},{yk_sc['partners']},{yk_sc['preds']}) vs detail={yk_clip} insp_err={yk_insp.get('error')}"
         )
     page.wait_for_function(
         "() => { const el = document.getElementById('info-kb'); return el && !el.hidden && /clustered partners in BioGRID/i.test(el.innerText || ''); }",
