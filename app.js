@@ -314,6 +314,7 @@ function trackLoad(what, job, kind = 'read') {   // kind 'read': a data read, sh
   const id = ++LOADN; if (kind === 'read') LOADFAIL = ''; LOADS.set(id, { what, kind, t0: Date.now() }); if (!LOADT) LOADT = setInterval(paintLoads, 1000); paintLoads();
   return job.then((v) => { LOADS.delete(id); paintLoads(); return v; }, (e) => { LOADS.delete(id); if (kind === 'read') LOADFAIL = e.message; paintLoads(); throw e; });
 }
+const cancelBody = (res) => { try { if (res && res.body && typeof res.body.cancel === 'function') Promise.resolve(res.body.cancel()).catch(() => {}); } catch (_e) { /* nothing to cancel */ } };
 async function rangeRead(url, range, ms = 25000, tries = 2, opts = null) {   // → the bytes of one Range read, or null when the host did not answer 206
   const abortOnHostDown = Boolean(opts && opts.abortOnHostDown && isExternalPrimary(url));
   const h = abortOnHostDown ? hostOf(url) : '';
@@ -322,17 +323,18 @@ async function rangeRead(url, range, ms = 25000, tries = 2, opts = null) {   // 
     const ac = new AbortController(), t = setTimeout(() => ac.abort(), ms);
     let set = null;
     if (abortOnHostDown && h) { set = HOST_INFLIGHT.get(h); if (!set) { set = new Set(); HOST_INFLIGHT.set(h, set); } set.add(ac); }
+    const dropInflight = () => { if (set) { set.delete(ac); if (!set.size) HOST_INFLIGHT.delete(h); set = null; } };
     try {
       const res = await fetch(url, { headers: { Range: range }, signal: ac.signal });
-      if (res.status >= 500) { try { if (res.body) res.body.cancel(); } catch (e) { /* nothing to cancel */ } throw Object.assign(new Error(`Server temporarily unavailable (HTTP ${res.status}).`), { netFail: true, timeout: true, status: res.status }); }
-      if (res.status !== 206) { try { if (res.body) res.body.cancel(); } catch (e) { /* nothing to cancel */ } return null; }
+      if (res.status >= 500) { dropInflight(); cancelBody(res); throw Object.assign(new Error(`Server temporarily unavailable (HTTP ${res.status}).`), { netFail: true, timeout: true, status: res.status }); }
+      if (res.status !== 206) { dropInflight(); cancelBody(res); return null; }
       return await res.arrayBuffer();   // the body under the same clock: a read can stall after the headers
     } catch (e) {
       if (i >= tries || (abortOnHostDown && isDown(url))) throw Object.assign(new Error(e.name === 'AbortError' ? 'The data did not load in time (tried twice). It usually works again within a few minutes.'
         : 'The data could not be read: the connection failed or the server refused it (tried twice). It usually works again within a few minutes.'), { timeout: true, netFail: true });
     } finally {
       clearTimeout(t);
-      if (set) { set.delete(ac); if (!set.size) HOST_INFLIGHT.delete(h); }
+      dropInflight();
     }
     await new Promise((r) => setTimeout(r, 700 * i));
   }
@@ -378,8 +380,9 @@ async function screenFile(ds, rel) {
       try { res = await fetch(fUrl); }
       catch (_e) { throw Object.assign(new Error('The screen server is temporarily unreachable. Please try again shortly.'), { netFail: true, timeout: true }); }
     }
-    if (res.status === 404) return null;
+    if (res.status === 404) { cancelBody(res); return null; }
     if (!res.ok) {
+      cancelBody(res);
       if (extPrimary && res.status >= 500) markHostDown(fUrl);
       throw Object.assign(new Error(res.status >= 500 ? 'The screen server is temporarily unreachable. Please try again shortly.' : `The screen data could not be loaded (HTTP ${res.status}).`), { netFail: res.status >= 500, timeout: res.status >= 500, status: res.status });
     }

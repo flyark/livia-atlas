@@ -101,7 +101,7 @@
     const end = start + length - 1;
     const res = await fetchFn(url, { headers: { Range: `bytes=${start}-${end}` }, cache: 'no-store', signal: opts.signal });
     if (res.status !== 206) {
-      try { if (res.body && res.body.cancel) res.body.cancel(); } catch (_e) {}
+      try { if (res.body && typeof res.body.cancel === 'function') Promise.resolve(res.body.cancel()).catch(() => {}); } catch (_e) {}
       throw Object.assign(new Error(`L2D: expected HTTP 206 for ${url} bytes=${start}-${end}, got ${res.status}`), { status: res.status });
     }
     const buf = new Uint8Array(await res.arrayBuffer());
