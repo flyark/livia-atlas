@@ -2179,7 +2179,7 @@ function scoreProteins(sp, raw, limit = 10) {   // → [{ row, score }], best fi
     else if (k.syn.includes(q)) s = 80;
     else if (k.gene.startsWith(q)) s = 60 - Math.min(20, k.gene.length - q.length);
     else if (k.ids.some((x) => x.startsWith(q))) s = 45;
-    else if (q.length >= 3 && k.name.includes(q)) s = 25;
+    else if (q.length >= 3 && k.name.includes(q)) s = new RegExp(`(?:^|[^a-z0-9])${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(k.name) ? 30 : 15;
     else if (q.length >= 3 && k.syn.some((x) => x.startsWith(q))) s = 20;
     if (s) { const bonus = Math.min(10, Math.log10(1 + sp.rows[i].pos10) * 3); scored.push([s + bonus, i, s, bonus]); }
   }
@@ -2298,7 +2298,8 @@ function mountSearch(host, { big = false, spId = null, autofocus = false, only =
     if (others.length) prot = [...prot, ...others].sort((a, b) => (b.base >= 80) - (a.base >= 80) || (b.row.pos10 || 0) - (a.row.pos10 || 0));   // exact names first, then by Acceptable+ pairs, whatever the species
     if (prot.some((h) => h.base >= 80)) prot = prot.filter((h) => h.base !== 45 && !h.accPre);   // a protein named exactly (p53 is TP53): accessions that merely start with the query (P53…) are noise
     // a virus named exactly (or by a common name) first, then exact gene matches, then viruses named in part ("Tor" is a gene first)
-    const exact = prot.filter((h) => h.base >= 80), rest = prot.filter((h) => h.base < 80);
+    const exact = prot.filter((h) => h.base >= 80), rest = prot.filter((h) => h.base < 80), midNoise = exact.length > 0;
+    const filteredRest = midNoise ? rest.filter((h) => h.base > 15) : rest;
     const pairItems = [];
     if (!only) {
       const raw = q.trim(), STOP2 = new Set(['protein', 'proteins', 'human', 'mouse', 'yeast', 'virus', 'kinase', 'factor', 'subunit', 'receptor', 'complex', 'domain', 'homolog']);
@@ -2323,16 +2324,26 @@ function mountSearch(host, { big = false, spId = null, autofocus = false, only =
         }
       }
     }
-    items = [...pairItems.slice(0, 3), ...vir.filter((x) => x.score === 3), ...exact, ...vir.filter((x) => x.score < 3), ...rest].slice(0, 10);
+    const tagged = [
+      ...pairItems.slice(0, 3).map((x) => ({ ...x, _grp: 'Protein pairs' })),
+      ...vir.filter((x) => x.score === 3).map((x) => ({ ...x, _grp: 'Exact matches' })),
+      ...exact.map((x) => ({ ...x, _grp: 'Exact matches' })),
+      ...vir.filter((x) => x.score < 3).map((x) => ({ ...x, _grp: 'Synonyms & prefixes' })),
+      ...filteredRest.map((x) => ({ ...x, _grp: x.base >= 35 ? 'Synonyms & prefixes' : 'Description matches' })),
+    ];
+    items = tagged.slice(0, 10);
     on = items.length ? 0 : -1;
     const manyX = many || others.length > 0 || pairItems.length > 1;
-    let pairHint = '';
+    const showGrp = new Set(items.map((x) => x._grp)).size > 1;
+    let pairHint = '', lastGrp = '';
     box.innerHTML = items.map((it) => { const { row: r, sp, v } = it;
-      if (it.pair) return `<div class="sg" data-pk="${esc(it.pk)}"><b>${esc(it.a.gene)} × ${esc(it.b.gene)}</b><span class="nm">protein pair</span><span class="ct" data-pct>open pair →</span>
+      const gHead = showGrp && it._grp !== lastGrp ? `<div class="sg-head"><span>${esc(it._grp)}</span></div>` : '';
+      lastGrp = it._grp;
+      if (it.pair) return `${gHead}<div class="sg" data-pk="${esc(it.pk)}"><b>${esc(it.a.gene)} × ${esc(it.b.gene)}</b><span class="nm">protein pair</span><span class="ct" data-pct>open pair →</span>
         <span class="sub">${manyX ? `<span class="sp-tag">${spName(sp.reg.label)}</span>` : ''}${esc(it.a.acc || it.a.key)} × ${esc(it.b.acc || it.b.key)}</span></div>`;
-      return v ? `<div class="sg"><b>${esc(v.name)}</b><span class="nm">virus${v.n != null ? ` · ${fmtInt(v.n)} protein${plS(v.n)}` : ''}</span><span class="ct">${v.n != null ? `${fmtInt(v.hpos + v.mpos)} Acceptable+ pair${plS(v.hpos + v.mpos)}` : ''}</span>
+      return v ? `${gHead}<div class="sg"><b>${esc(v.name)}</b><span class="nm">virus${v.n != null ? ` · ${fmtInt(v.n)} protein${plS(v.n)}` : ''}</span><span class="ct">${v.n != null ? `${fmtInt(v.hpos + v.mpos)} Acceptable+ pair${plS(v.hpos + v.mpos)}` : ''}</span>
         <span class="sub">${manyX ? `<span class="sp-tag">${spName(sp.reg.label)}</span>` : ''}its proteins' network · taxon ${v.taxid}</span></div>`
-      : `<div class="sg"><b>${esc(r.gene)}</b><span class="nm">${esc(short(r.name))}</span><span class="ct" title="Acceptable+ confidence pairs (iLIS ≥ 0.223) / pairs folded">${fmtInt(r.pos10)} / ${fmtInt(r.partners)}</span>
+      : `${gHead}<div class="sg"><b>${esc(r.gene)}</b><span class="nm">${esc(short(r.name))}</span><span class="ct" title="Acceptable+ confidence partners (iLIS ≥ 0.223) / screened partners">${fmtInt(r.pos10)} pass / ${fmtInt(r.partners)} tested</span>
         <span class="sub">${manyX ? `<span class="sp-tag">${spName(sp.reg.label)}</span>` : ''}${r.virus ? `${esc(r.virus.name)} · ` : ''}${esc(r.acc || '—')} · ${esc(r.id)}</span></div>`; }).join('')
       || (q.trim() ? `<div class="sg-note">No match.${(() => { const t0 = q.trim();
         if (/^ENS[A-Z]*[GTP]\d{6,}/i.test(t0) || /^\d+$/.test(t0)) return ' Ensembl and Entrez IDs are not in the Atlas: try the gene symbol or UniProt accession.';
@@ -2669,8 +2680,8 @@ async function viewHome() {
       <h1>Where does <span class="ini">each&nbsp;partner</span> bind?</h1>
       <p class="lede">Pooled AlphaFold-Multimer screens across ${fmtInt((reg.species || []).length)} species and viruses, scored by iLIS and clustered into binding sites via <a href="${LIVIA}clip.html" target="_blank" rel="noopener">cLIP</a> (<a href="${LIVIA}" target="_blank" rel="noopener">LIVIA</a>; <a href="https://doi.org/${REF.livia[1]}" target="_blank" rel="noopener">Kim &amp; Perrimon, 2026</a>).</p>
       <div id="home-search" class="hero-search"></div>
-      <div class="totals"><span>${tot('runs')} predictions</span><span>${tot('predictions')} models</span><span>${tot('pairs')} protein pairs</span>
-        <span>${tot('proteins')} proteins</span></div>
+      <div class="totals"><span title="Individual AlphaFold-Multimer prediction runs (a pair folded in multiple screens or constructs counts once per run)">${tot('runs')} predictions</span><span title="Total ranked 3D structure models across all prediction runs (up to 5 ranked models per run)">${tot('predictions')} models</span><span title="Unique protein pairs across pooled screens">${tot('pairs')} protein pairs</span>
+        <span title="Unique proteins represented across the Atlas">${tot('proteins')} proteins</span></div>
       <div class="chips"><span class="lbl">Try</span><a class="chip" href="#/human/TP53">TP53</a><a class="chip" href="#/human/MDM2">MDM2</a><a class="chip" href="#/fly/arm">arm <span class="muted">(fly)</span></a><a class="chip" href="#/fly/yki">yki <span class="muted">(fly)</span></a><a class="chip" href="#/zebrafish/ksr1a">ksr1a <span class="muted">(zebrafish)</span></a><a class="chip" href="#/virus/taxon/10299">HSV-1</a><a class="chip" href="#/virus/taxon/619591">Mpox</a><a class="chip" href="#/species">All ${fmtInt((reg.species || []).length)} species →</a></div>
       <div class="showcase" id="showcase" aria-roledescription="carousel" aria-label="Example proteins"></div>
     </section>`;
@@ -2745,7 +2756,7 @@ async function showcase() {
         return;
       }
       $('#sc-gene').textContent = s.gene; $('#sc-gene').href = href; $('#sc-sp').textContent = s.spLabel;
-      $('#sc-note').innerHTML = `<span class="q">c</span>lustered <span class="q">L</span>ocal <span class="q">I</span>nteraction <span class="q">P</span>rofiler (<span class="q">cLIP</span>) · ${s.k} cluster${plS(s.k)} · ${fmtInt(s.partners)} Acceptable+ partner${plS(s.partners)}`;
+      $('#sc-note').innerHTML = `<span class="q">c</span>lustered <span class="q">L</span>ocal <span class="q">I</span>nteraction <span class="q">P</span>rofiler (<span class="q">cLIP</span>) · ${s.k} binding site${plS(s.k)} · ${fmtInt(s.partners)} Acceptable+ partner${plS(s.partners)}${data.generated ? ` · <span class="muted" title="Showcase snapshot cutoff: ${esc(data.cut || 'iLIS ≥ 0.223')}">updated ${esc(data.generated)}</span>` : ''}`;
       $('#sc-cap').innerHTML = '<span class="q">cLIP</span> groups partners by the residues they contact: '   // the full name is on the line above
         + ['contacts per residue above,', `one row per model below${s.fp.length < s.preds ? ` (${fmtInt(s.fp.length)} of ${fmtInt(s.preds)})` : ''}`].map((t) => t.replace(/ /g, '&nbsp;')).join(' ');   // each legend phrase stays on one line
       $('#sc-cv').setAttribute('aria-label', `${s.gene}: models contacting each residue, colored by cluster, above one row per model${s.fp.length < s.preds ? ` (${s.fp.length} of ${s.preds})` : ''}`);
@@ -3118,7 +3129,7 @@ function edgeKey(st, K, links, extra = []) {   // the key under a network: the i
   const base = K && st.kb ? `<span><i style="background:${KB_DIM}"></i>not reported (width: best iLIS)</span>` : st.shade ? `<span><i class="kb-grad" style="background:linear-gradient(90deg, ${lo}, ${hi})"></i>best iLIS, 0.223 to 0.85+</span>` : `<span><i style="background:${EFLAT}"></i>predicted pair</span>`;
   const on = links.filter((d) => kbHit(d, st.ev)), n = (f) => fmtInt(on.filter(f).length);
   const red = K === null ? '<span class="muted">no BioGRID records for this species</span>'   // undefined: not read yet (read on the first BioGRID tick)
-    : K && st.kb ? `<span class="muted">Literature evidence (reported in BioGRID ${esc(K.release)}; ${fmtInt(on.length)} of ${fmtInt(links.length)} pair${plS(links.length)}):</span>`
+    : K && st.kb ? `<span class="muted">BioGRID ${esc(K.release)} overlay (colors reported edges without filtering; ${fmtInt(on.length)} of ${fmtInt(links.length)} visible pair${plS(links.length)}):</span>`
       + (st.ev !== 'g' ? `<span><i style="background:${KB_COL.p}"></i>physical (${n((d) => d.pubs > 0 && !(d.gen > 0))})</span>` : '')
       + (st.ev !== 'p' ? `<span><i style="background:${KB_COL.g}"></i>genetic (${n((d) => d.gen > 0 && !(d.pubs > 0))})</span>` : '')
       + `<span><i style="background:${KB_COL.pg}"></i>both (${n((d) => d.pubs > 0 && d.gen > 0)})</span>`
@@ -3653,7 +3664,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     explainMissing(sp, [q], { link: (id, names) => `#/${id}/${encodeURIComponent(names[0])}` }).then((L) => { const b = $('#pp-miss'); if (!b || gone() || !L.length) return; b.innerHTML = L.map((x) => `<div>${x}</div>`).join(''); b.hidden = false; });
     return; }
   if (P.key !== q) { location.replace(`#/${sp.id}/${P.key}${qs}`); return; }
-  recentPush({ hash: `#/${sp.id}/${P.key}`, spId: sp.id, spLabel: spName(sp.reg.label), title: P.gene, nm: short(P.name) || '', ct: `${fmtInt(P.pos10)} / ${fmtInt(P.partners)}`, sub: `${P.acc || P.id}` });
+  recentPush({ hash: `#/${sp.id}/${P.key}`, spId: sp.id, spLabel: spName(sp.reg.label), title: P.gene, nm: short(P.name) || '', ct: `${fmtInt(P.pos10)} pass / ${fmtInt(P.partners)} tested`, sub: `${P.acc || P.id}` });
   document.title = `${P.gene} · LIVIA Atlas`;
   const flags = [];
   if (P.status === 'renamed') flags.push(`<span class="flag">named ${esc(P.occ.map((o) => o.name).filter((n, i, a) => a.indexOf(n) === i).join(' / '))} in the screens; UniProt renamed it</span>`);
@@ -3735,7 +3746,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
       <div class="legend" style="margin:2px 0 12px"><span><i style="background:#E0E0E0"></i>not an interaction residue</span><span><i style="background:#80CBC4"></i><i style="background:#FFAB91;margin-left:-2px"></i>interaction residue (LIR: PAE ≤ 12 Å)${tipQ('LIR needs only PAE ≤ 12 Å to the partner, not contact, so in a confident complex most of a chain can qualify.')}</span><span><i style="background:#00897B"></i><i style="background:#E64A19;margin-left:-2px"></i>contact (cLIR: also Cβ ≤ 8 Å)</span></div>
       <div id="res-body"></div></div>
     <div class="card" id="c-net"><div class="card-head"><h2>Network</h2>
-      <div class="controls" style="margin:0"><label class="ctl">Partners<select id="net-n"><option>30</option><option>60</option><option selected>100</option><option>200</option></select></label>
+      <div class="controls" style="margin:0"><label class="ctl">Partners<select id="net-n"><option>30</option><option>60</option><option selected>100</option><option>200</option><option value="0">All</option></select></label>
         <label class="ctl">Cutoff<select id="net-cut"><option value="10">Acceptable · iLIS ${CUT[10]}</option><option value="5">Medium · iLIS ${CUT[5]}</option><option value="1">High · iLIS ${CUT[1]}</option></select></label>${edgeCtl('net', false)}</div></div>
       <div class="controls nw-bar" style="margin:0 0 8px"><label class="ctl" title="color the partners by the binding-site cluster their contacts on ${esc(P.gene)} fall in (the clusters of the Binding sites card), or by the community they form through their pairs with each other (as LIVIA's network page)">Color partners by <select id="net-col"><option value="cluster" selected>binding-site clusters</option><option value="comm">communities</option></select></label>${commCtl('net', 'leiden', 0)}</div>
       <details class="net-disp-fold"><summary>Display options</summary><div class="controls net-disp" id="net-disp">
@@ -4723,7 +4734,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
       parts.push(`<span><b>${fmtInt(sts.length)}</b> binding site${plS(sts.length)}</span>`);
       if (big) parts.push(`<span>Top: <b>${clusterLabel(big.c, true)}</b>${rTxt ? ` (${dTxt ? `${esc(dTxt)}, ` : ''}${esc(rTxt)}; ${fmtInt(big.partners.length)} partner${plS(big.partners.length)})` : ` (${fmtInt(big.partners.length)} partner${plS(big.partners.length)})`}</span>`);
     }
-    if (kbHit != null && passAll.length) parts.push(`<span><b>${Math.round(100 * kbHit / passAll.length)}%</b> (${fmtInt(kbHit)}/${fmtInt(passAll.length)}) in BioGRID</span>`);
+    if (kbHit != null && passAll.length) parts.push(`<span title="Reported physical or genetic interaction in BioGRID ${esc(KB.release)} among ${tierPlus(cut)} heterodimer partners"><b>${Math.round(100 * kbHit / passAll.length)}%</b> (${fmtInt(kbHit)}/${fmtInt(passAll.length)} ${tierPlus(cut)} partners) in BioGRID</span>`);
     if (consOnly2 && !ONE) parts.push(`<span class="es-badge">Consensus ≥2</span>`);
     const statsHtml = parts.join('<span class="sep" aria-hidden="true">·</span>');
     const cavHtml = ONE ? caveatLine() : '';
@@ -5018,9 +5029,13 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
       if (inp) { inp.value = r; inp.dispatchEvent(new Event('input', { bubbles: true })); }
       const cs = $('#c-sites'); if (cs) cs.scrollIntoView({ behavior: 'auto', block: 'start' });
     });
-    const leg = $('#info-kb'), all = [...new Set(Object.values(mem).flatMap((x) => [...x]))].map(kbOf).filter(Boolean);
+    const leg = $('#info-kb'), clustKeys = [...new Set(Object.values(mem).flatMap((x) => [...x]))], all = clustKeys.map(kbOf).filter(Boolean);
     const nP = all.filter((x) => x.ph && !x.ge).length, nG = all.filter((x) => x.ge && !x.ph).length, nB = all.filter((x) => x.ph && x.ge).length;
-    leg.hidden = !KB; if (KB && !anyRep) leg.innerHTML = `<span>Literature evidence: none of these partners is reported in BioGRID ${esc(KB.release)}</span>` + kbBase(); else if (KB) leg.innerHTML = `<span>Literature evidence: <span class="kb-mark kb-p">physical</span> ${fmtInt(nP)} <span class="kb-mark kb-g">genetic</span> ${fmtInt(nG)} <span class="kb-mark kb-p kb-g">both</span> ${fmtInt(nB)} (reported in BioGRID ${esc(KB.release)}; partners counted)</span>` + (KB ? kbBase() : '');
+    const passAllKb = KB ? B.partners.filter((p) => !p.rep && p.id !== P.key && p.best >= CUT[cut] && kbOf(p.id)).length : 0;
+    const unclRep = Math.max(0, passAllKb - all.length);
+    leg.hidden = !KB;
+    if (KB && !anyRep) leg.innerHTML = `<span>Literature evidence (0/${fmtInt(clustKeys.length)} clustered partners in BioGRID ${esc(KB.release)})</span>` + kbBase();
+    else if (KB) leg.innerHTML = `<span>Literature evidence (${fmtInt(all.length)}/${fmtInt(clustKeys.length)} clustered partners in BioGRID ${esc(KB.release)}; mutually exclusive): <span class="kb-mark kb-p">physical only</span> ${fmtInt(nP)} · <span class="kb-mark kb-g">genetic only</span> ${fmtInt(nG)} · <span class="kb-mark kb-p kb-g">both</span> ${fmtInt(nB)}${unclRep ? ` <span class="muted">(+${fmtInt(unclRep)} unclustered ${tierPlus(cut)} partner${plS(unclRep)} in BioGRID)</span>` : ''}</span>` + (KB ? kbBase() : '');
   }
 
   /* Interaction Residues: any partner, any screen, any model */
@@ -5650,7 +5665,8 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     const n = +$('#net-n').value, c = CUT[+$('#net-cut').value];
     const qAdj = ISO ? new Map(B.partners.filter((x) => x.id !== P.key && !x.rep && sp.byKey.has(x.id)).map((x) => [sp.byKey.get(x.id).i, { best: x.best, avg: x.nAvg > 1 ? x.avg : NaN, src: x.src }]))   // this isoform's partners
       : E.adj.get(P.i) || new Map();
-    const nb = [...qAdj].filter(([j, e]) => j !== P.i && e.best >= c).sort((a, b) => b[1].best - a[1].best).slice(0, n);   // the pair with itself is drawn as a ring, not as a partner
+    const allPass = [...qAdj].filter(([j, e]) => j !== P.i && e.best >= c).sort((a, b) => b[1].best - a[1].best);
+    const totalPass = allPass.length, nb = n > 0 ? allPass.slice(0, n) : allPass;   // the pair with itself is drawn as a ring, not as a partner
     const homoOf = (i) => { const e = (E.adj.get(i) || new Map()).get(i); return !!(e && e.best >= c); };
     netBox.innerHTML = '<svg></svg>';
     if (!nb.length) { netBox.innerHTML = '<div class="empty">No partners past this cutoff.</div>'; return; }
@@ -5710,7 +5726,15 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
       big = [...csize].filter(([, z]) => z >= 2).sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(([x]) => x); nodes.slice(1).forEach((d, n) => { const b = big.indexOf(cm[n]); if (b >= 0) cgrp.set(d.id, b); }); }
     const mods = (groups) => {   // the numbers above the drawing and one card per group of 3 or more partners beside it, as LIVIA's network page
       const st = $('#net-stats'), box2 = $('#net-mods'), nPairs = links.filter((l) => !l.q).length, list = groups.filter((x) => x.mem.length >= 3);
-      if (st) st.innerHTML = `<span><b>${fmtInt(nodes.length - 1)}</b> partner${plS(nodes.length - 1)}</span><span><b>${fmtInt(nPairs)}</b> pair${plS(nPairs)} among them</span><span><b>${fmtInt(list.length)}</b> ${ND.col === 'cluster' ? `cluster${plS(list.length)}` : (list.length === 1 ? 'community' : 'communities')} of 3+</span><span>iLIS ≥ <b>${c}</b></span>${ND.col !== 'cluster' && cms != null ? `<span>${COMM_OPTS.find(([v]) => v === C.m)[1]} <b>${Math.round(cms)} ms</b></span>` : ''}`;
+      const nCut = +$('#net-cut').value;
+      if (st) {
+        const pTxt = totalPass > nb.length
+          ? `Showing top <b>${fmtInt(nb.length)}</b> of <b>${fmtInt(totalPass)}</b> ${tierPlus(nCut)} partners <button type="button" class="link-btn" id="net-show-all" style="font-size:inherit;color:var(--blue);background:none;border:0;padding:0;cursor:pointer;text-decoration:underline">(show all)</button>`
+          : `<b>${fmtInt(nodes.length - 1)}</b> ${tierPlus(nCut)} partner${plS(nodes.length - 1)}`;
+        st.innerHTML = `<span>${pTxt}</span><span><b>${fmtInt(nPairs)}</b> pair${plS(nPairs)} among them</span><span><b>${fmtInt(list.length)}</b> ${ND.col === 'cluster' ? `cluster${plS(list.length)}` : (list.length === 1 ? 'community' : 'communities')} of 3+</span><span>iLIS ≥ <b>${c}</b></span>${ND.col !== 'cluster' && cms != null ? `<span>${COMM_OPTS.find(([v]) => v === C.m)[1]} <b>${Math.round(cms)} ms</b></span>` : ''}`;
+        const sa = $('#net-show-all');
+        if (sa) sa.onclick = () => { const sel = $('#net-n'); if (sel) { sel.value = '0'; drawNet(); } };
+      }
       if (!box2) return; box2.hidden = false; if (!list.length) { box2.innerHTML = `<h3>${ND.col === 'cluster' ? 'Binding-site clusters' : 'Communities'}</h3><p class="muted">No ${ND.col === 'cluster' ? 'cluster' : 'community'} of 3 or more partners${ND.col !== 'cluster' && !C.m ? ' (pick a community method)' : ''}.</p>`; return; }
       box2.innerHTML = `<h3>${ND.col === 'cluster' ? 'Binding-site clusters' : 'Communities'} <span class="muted">${fmtInt(list.length)}, of 3 or more partners</span></h3>` + list.map((x) => {
         const mean = x.mem.reduce((t, d) => t + d.e.best, 0) / x.mem.length;
@@ -5774,6 +5798,41 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
       const { _hit, _inS, _inR, _at, ...pub } = ev;
       return { query: String(rq || ''), ...pub };
     },
+    exportShowcaseSlide: () => {
+      if (!clustered()) return null;
+      const L = M.plen, n = M.fingerprints.length, tot = new Array(L).fill(0), dom = new Array(L).fill(0), byC = new Array(L + 1);
+      for (let i = 0; i < n; i++) {
+        const lab = M.labels[i];
+        for (const r of M.fingerprints[i]) {
+          if (r < 1 || r > L) continue;
+          tot[r - 1]++;
+          (byC[r] ||= {})[lab] = (byC[r][lab] || 0) + 1;
+        }
+      }
+      for (let r = 1; r <= L; r++) {
+        const cc = byC[r];
+        if (!cc) continue;
+        let bestC = 0, bestN = -1;
+        for (const c in cc) if (cc[c] > bestN) { bestN = cc[c]; bestC = +c; }
+        dom[r - 1] = bestC;
+      }
+      const cap = 140;
+      const order = M.order.length === n ? M.order : Array.from({ length: n }, (_, i) => i);
+      const step = n > cap ? n / cap : 1;
+      const fp = [];
+      const take = Math.min(n, cap);
+      for (let j = 0; j < take; j++) {
+        const idx = order[Math.min(n - 1, Math.floor(j * step))];
+        const res = [...new Set(M.fingerprints[idx].filter((r) => r >= 1 && r <= L))].sort((a, b) => a - b);
+        fp.push([M.labels[idx], ...res]);
+      }
+      const scrNames = [...new Set(B.partners.filter((p) => !p.rep && p.id !== P.key && p.best >= CUT[cut]).flatMap((p) => p.preds.filter((x) => x.iLIS >= CUT[cut]).map((x) => (sp.dsShort && sp.dsShort[x.di]) || '')).filter(Boolean))].slice(0, 3);
+      return {
+        sp: sp.id, spLabel: sp.reg.label, key: P.key, gene: P.gene, name: short(P.name || ''),
+        L, k: M.k, partners: B.partners.filter((p) => !p.rep && p.id !== P.key && p.best >= CUT[cut]).length,
+        preds: n, screens: scrNames, tot, dom, fp,
+      };
+    },
     inspect: () => {
       const L = (M && M.plen) || CQ.qLen || P.clen || (qSeq && qSeq.length) || 0, doms = qDomains(L);
       const plddtArr = S.plddt && S.mapOK && L ? Array.from({ length: L }, (_, i) => { const sr = toStruct(i + 1), v = sr ? S.plddt.get('A:' + sr) : null; return v != null ? +v.toFixed(1) : null; }) : null;
@@ -5786,6 +5845,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
         species: { id: sp.id, label: sp.reg.label, name: sp.reg.name, taxon: (sp.manifest.species && sp.manifest.species.taxon) || sp.reg.taxon || null },
         protein: { key: P.key, gene: P.gene, acc: P.acc || '', id: P.id || P.key, name: P.name || '', length: L, sequence: qSeq || '' },
         counts: { folded: others.length, fpr10: others.filter((x) => x.best >= CUT[10]).length, fpr5: others.filter((x) => x.best >= CUT[5]).length, fpr1: others.filter((x) => x.best >= CUT[1]).length, activeCutoffFpr: cut, activeCutoffILIS: CUT[cut] },
+        clip: clustered() ? { L: M.plen, k: M.k, preds: M.fingerprints.length, partnersClustered: partnerCluster.size, partnersPass: others.filter((x) => x.best >= CUT[cut]).length } : null,
         domains: doms.map((d) => ({ name: d.name, start: d.s, end: d.e, source: d.src })),
         plddt: pvs.length ? { mapped: true, mean: +(pvs.reduce((a, b) => a + b, 0) / pvs.length).toFixed(1), min: +Math.min(...pvs).toFixed(1), max: +Math.max(...pvs).toFixed(1), perResidue: plddtArr } : { mapped: false },
         clusters: sites.map((st) => ({
@@ -6060,16 +6120,63 @@ async function pairRefs(sp, P, O, gone) {
   if (head) head.insertAdjacentHTML('afterend', `<a class="kb-badge" href="#c-refs" title="${esc(kbTip0(K, ph, ge))}">Reported in BioGRID ${esc(K.release)} · ${[ph ? `physical, ${ph} publication${ph === 1 ? '' : 's'}` : '', ge ? `genetic, ${ge} publication${ge === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ')} ↓</a>`);
   const badge = app.querySelector('.kb-badge'); if (badge) badge.onclick = (e) => { e.preventDefault(); $('#c-refs').scrollIntoView({ behavior: 'auto', block: 'start' }); };
   const rows = refs ? [...refs.p.map((x) => ['physical', x]), ...refs.g.map((x) => ['genetic', x])] : [];
+  const nPh = refs ? refs.p.length : 0, nGe = refs ? refs.g.length : 0;
   const link = (x) => { const [k, v] = [x.slice(0, x.indexOf(':')), x.slice(x.indexOf(':') + 1)];
     return k === 'PUBMED' ? `<a href="https://pubmed.ncbi.nlm.nih.gov/${esc(v)}/" target="_blank" rel="noopener">PMID ${esc(v)} ↗</a>` : k === 'DOI' ? `<a href="https://doi.org/${esc(v)}" target="_blank" rel="noopener">doi:${esc(v)} ↗</a>` : esc(x); };
   app.insertAdjacentHTML('beforeend', `<div class="card" id="c-refs"><div class="card-head"><h2>Reported interactions <span class="muted">BioGRID ${esc(K.release)}</span></h2>
     <a class="btn" href="https://thebiogrid.org/" target="_blank" rel="noopener">BioGRID ↗</a></div>
     <p class="muted" style="margin:2px 0 10px">Publications that BioGRID lists for ${esc(P.gene)} and ${esc(O.gene)}: a reported interaction, not a validation of this prediction.</p>
-    ${rows.length ? `<div class="tbl-wrap"><table class="pt ref-tbl"><thead><tr><th>Evidence</th><th>Publication</th><th>Title</th><th>Authors</th><th class="n">Year</th></tr></thead><tbody>${rows.map(([ty, x], idx) =>
-      `<tr data-ref="${esc(x)}"${rows.length > 25 && idx >= 25 ? ' hidden' : ''}><td>${ty}</td><td>${link(x)}</td><td class="t muted">…</td><td class="a"></td><td class="n y"></td></tr>`).join('')}</tbody></table></div>
+    ${rows.length ? `<div class="controls" style="margin:0 0 10px;align-items:center;flex-wrap:wrap;gap:8px">
+        <div class="seg" id="refs-ev" role="group" aria-label="Filter BioGRID evidence type">
+          <button type="button" data-ref-ev="all" class="on">All (${fmtInt(rows.length)})</button>
+          <button type="button" data-ref-ev="physical"${nPh ? '' : ' disabled'}>Physical (${fmtInt(nPh)})</button>
+          <button type="button" data-ref-ev="genetic"${nGe ? '' : ' disabled'}>Genetic (${fmtInt(nGe)})</button>
+        </div>
+        <input type="search" id="refs-q" class="tbl-find" style="margin:0;width:240px" placeholder="Search title, author, PMID…" aria-label="Search publication title, author, or PMID">
+        <span class="muted" id="refs-cnt" style="font-size:12px"></span>
+      </div>
+      <div class="tbl-wrap"><table class="pt ref-tbl" data-enh="1"><thead><tr><th>Evidence</th><th>Publication</th><th>Title</th><th>Authors</th><th class="n">Year</th></tr></thead><tbody>${rows.map(([ty, x], idx) =>
+      `<tr data-ev="${ty}" data-ref="${esc(x)}"${rows.length > 25 && idx >= 25 ? ' hidden' : ''}><td>${ty}</td><td>${link(x)}</td><td class="t muted">…</td><td class="a"></td><td class="n y"></td></tr>`).join('')}</tbody></table></div>
       ${rows.length > 25 ? `<div class="pager"><button class="more" type="button" id="refs-all">show all ${fmtInt(rows.length)}</button></div>` : ''}`
       : `<p class="muted">${fmtInt(ph + ge)} publication${ph + ge === 1 ? '' : 's'}; this page's file does not list them. Search the pair on BioGRID.</p>`}</div>`);
-  const all = $('#refs-all'); if (all) all.onclick = () => { app.querySelectorAll('#c-refs tr[hidden]').forEach((t) => { t.hidden = false; }); all.remove(); };
+  let refEv = 'all', refExpanded = rows.length <= 25;
+  const applyRefFilter = () => {
+    const q = (($('#refs-q') || {}).value || '').trim().toLowerCase();
+    const trs = [...app.querySelectorAll('#c-refs tbody tr')];
+    const filtered = refEv !== 'all' || !!q;
+    let shown = 0, matched = 0;
+    trs.forEach((tr) => {
+      const evOk = refEv === 'all' || tr.dataset.ev === refEv;
+      const hay = `${tr.dataset.ref || ''} ${(tr.querySelector('.t') || {}).textContent || ''} ${(tr.querySelector('.a') || {}).textContent || ''} ${(tr.querySelector('.y') || {}).textContent || ''}`.toLowerCase();
+      const qOk = !q || hay.includes(q);
+      const ok = evOk && qOk;
+      if (ok) matched++;
+      const show = ok && (filtered || refExpanded || shown < 25);
+      tr.hidden = !show;
+      if (show) shown++;
+    });
+    const cnt = $('#refs-cnt');
+    if (cnt) cnt.textContent = filtered ? `${fmtInt(matched)} matching publication${plS(matched)}` : (rows.length > 25 && !refExpanded ? `Showing ${fmtInt(shown)} of ${fmtInt(rows.length)} publications` : `${fmtInt(rows.length)} publication${plS(rows.length)}`);
+    const allBtn = $('#refs-all');
+    if (allBtn) allBtn.hidden = filtered || refExpanded || rows.length <= 25;
+  };
+  const all = $('#refs-all'); if (all) all.onclick = () => { refExpanded = true; applyRefFilter(); };
+  const evSeg = $('#refs-ev');
+  if (evSeg) evSeg.onclick = (e) => { const b = e.target.closest('button[data-ref-ev]'); if (!b || b.disabled) return; refEv = b.dataset.refEv; [...evSeg.querySelectorAll('button')].forEach((x) => x.classList.toggle('on', x === b)); applyRefFilter(); };
+  const rq = $('#refs-q'); if (rq) rq.oninput = applyRefFilter;
+  if (rows.length) {
+    const refTbl = app.querySelector('#c-refs table.ref-tbl');
+    const num = (s) => { const v = parseFloat(String(s).replace(/[,%×]/g, '').replace(/^[^\d.-]+/, '')); return Number.isFinite(v) ? v : null; };
+    if (refTbl && refTbl.tHead && refTbl.tHead.rows.length === 1) {
+      [...refTbl.tHead.rows[0].cells].forEach((th, k) => { th.classList.add('sortable'); th.title = 'click to sort';
+        th.onclick = () => { const asc = th.dataset.dir !== 'asc'; [...refTbl.tHead.rows[0].cells].forEach((x) => { delete x.dataset.dir; x.classList.remove('sorted', 'asc'); });
+          th.dataset.dir = asc ? 'asc' : 'desc'; th.classList.add('sorted'); if (asc) th.classList.add('asc');
+          const trs = [...refTbl.tBodies[0].rows], val = (r) => (r.cells[k] ? r.cells[k].textContent.trim() : ''), allNum = trs.every((r) => /^[-–—]?$/.test(val(r)) || num(val(r)) != null);
+          trs.sort((a, b) => { const x = val(a), y = val(b); const d = allNum ? (num(x) ?? -Infinity) - (num(y) ?? -Infinity) : x.localeCompare(y); return asc ? d : -d; });
+          for (const r of trs) refTbl.tBodies[0].appendChild(r); applyRefFilter(); }; });
+    }
+    applyRefFilter();
+  }
   const loadRefMeta = async () => {
     const ids = [...new Set(rows.map(([, x]) => x).filter((x) => x.startsWith('PUBMED:')).map((x) => x.slice(7)))];
     for (let i = 0; i < ids.length; i += 150) {   // NCBI E-utilities esummary: title, first author, year
@@ -10242,7 +10349,7 @@ async function route() {
   // while it redraws, then returns to the same place. Any other page starts at the top.
   const path = parts.join('/'), stay = path === LAST_PATH, keepY = window.scrollY; LAST_PATH = path;
   clearTimeout(holdTimer);
-  if (stay) app.style.minHeight = `${app.offsetHeight}px`; else { app.style.minHeight = ''; window.scrollTo(0, 0); }
+  if (stay) app.style.minHeight = `${app.offsetHeight}px`; else { app.style.minHeight = ''; window.scrollTo(0, 0); if (parts.length) app.innerHTML = '<div class="loading" role="status" aria-live="polite" style="padding:36px 20px">Loading…</div>'; }
   hideTip(); window.onresize = null;
   document.title = 'LIVIA Atlas';
   stopClip(); stopSims(); stopL2D();
@@ -10398,6 +10505,7 @@ window.LIVIA_ATLAS = {
   cutoffs: { fpr10: CUT[10], fpr5: CUT[5], fpr1: CUT[1] },
   status: () => ({ hash: location.hash, view: ATLAS_STATE.view, ready: !!ATLAS_STATE.isReady(), clusteringReady: !!ATLAS_STATE.clusteringReady(), structureReady: !!ATLAS_STATE.structureReady() }),
   inspect: () => ATLAS_STATE.inspect(),
+  exportShowcaseSlide: () => (ATLAS_STATE.exportShowcaseSlide ? ATLAS_STATE.exportShowcaseSlide() : null),
   toMarkdown: () => atlasToMarkdown(ATLAS_STATE.inspect()),
   queryRegion: (rq, opts = {}) => (ATLAS_STATE.queryRegion ? ATLAS_STATE.queryRegion(rq, opts) : { ok: false, reason: 'not_on_protein_or_pair_page', view: ATLAS_STATE.view }),
   waitReady: (timeoutMs = 15000) => new Promise((resolve) => {

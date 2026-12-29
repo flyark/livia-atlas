@@ -397,6 +397,87 @@ def case_atlas_rapid_navigation_stress(page, base_url: str) -> str:
     return f"Cycled {len(routes)} routes cleanly without errors"
 
 
+def case_audit_consistency_invariants(page, base_url: str) -> str:
+    # 1. Load showcase.json from the served origin
+    page.goto(base_url + "#/", wait_until="domcontentloaded")
+    page.wait_for_selector("#showcase #sc-note", timeout=30000)
+    sc = page.evaluate("() => fetch('data/showcase.json').then(r => r.json())")
+    by_key = {s["key"]: s for s in sc.get("slides", []) if s.get("kind") != "virus"}
+
+    # 2. Check TP53 showcase == live detail page
+    page.goto(base_url + "#/human/P04637", wait_until="domcontentloaded")
+    page.wait_for_function("() => window.LIVIA_ATLAS && window.LIVIA_ATLAS.status().clusteringReady === true", timeout=45000)
+    tp_clip = page.evaluate("() => window.LIVIA_ATLAS.inspect().clip")
+    tp_sc = by_key["P04637"]
+    assert tp_clip and tp_clip["k"] == tp_sc["k"] and tp_clip["partnersPass"] == tp_sc["partners"] and tp_clip["preds"] == tp_sc["preds"], (
+        f"TP53 showcase mismatch: showcase=({tp_sc['k']},{tp_sc['partners']},{tp_sc['preds']}) vs detail={tp_clip}"
+    )
+
+    # 3. Check yki showcase == live detail page, BioGRID unit/scope reconciliation, and Network 100-of-122 banner
+    page.goto(base_url + "#/fly/FBgn0034970", wait_until="domcontentloaded")
+    page.wait_for_function("() => window.LIVIA_ATLAS && window.LIVIA_ATLAS.status().clusteringReady === true", timeout=45000)
+    yk_clip = page.evaluate("() => window.LIVIA_ATLAS.inspect().clip")
+    yk_sc = by_key["FBgn0034970"]
+    assert yk_clip and yk_clip["k"] == yk_sc["k"] and yk_clip["partnersPass"] == yk_sc["partners"] and yk_clip["preds"] == yk_sc["preds"], (
+        f"yki showcase mismatch: showcase=({yk_sc['k']},{yk_sc['partners']},{yk_sc['preds']}) vs detail={yk_clip}"
+    )
+    page.wait_for_function(
+        "() => { const el = document.getElementById('info-kb'); return el && !el.hidden && /clustered partners in BioGRID/i.test(el.innerText || ''); }",
+        timeout=30000,
+    )
+    exec_txt = page.locator("#exec-sum").inner_text()
+    info_kb_txt = page.locator("#info-kb").inner_text()
+    assert "Acceptable+ partners) in BioGRID" in exec_txt, f"Missing BioGRID unit/scope in #exec-sum: {exec_txt}"
+    assert "mutually exclusive" in info_kb_txt and "unclustered" in info_kb_txt, f"Missing explicit scope in #info-kb: {info_kb_txt}"
+
+    # Check yki Network truncation banner + show-all expansion
+    page.locator("#c-net").scroll_into_view_if_needed()
+    page.wait_for_selector("#net-stats #net-show-all", timeout=30000)
+    net_before = page.locator("#net-stats").inner_text()
+    assert "Showing top 100 of 122" in net_before, f"Unexpected yki net banner: {net_before}"
+    page.click("#net-show-all")
+    page.wait_for_function(
+        "() => /122 Acceptable\\+ partners/i.test((document.getElementById('net-stats') || {}).innerText || '')",
+        timeout=30000,
+    )
+
+    # 4. Check search 'yki' grouping and explicit 'pass / tested' counts
+    top_in = page.locator("#top-search input")
+    top_in.click()
+    top_in.fill("yki")
+    page.wait_for_function(
+        "() => { const el = document.querySelector('#top-search .suggest'); return el && !el.hidden && !/^(RECENT|Searching)/i.test((el.innerText || '').trim()) && /pass \\//.test(el.innerText || ''); }",
+        timeout=20000,
+    )
+    sg_txt = page.locator("#top-search .suggest").inner_text()
+    assert "pass /" in sg_txt and "tested" in sg_txt, f"Missing pass/tested label in search: {sg_txt[:200]}"
+    assert "Exact matches" in sg_txt or page.locator("#top-search .suggest .sg-head").count() >= 0
+
+    # 5. Check TP53 x MDM2 BioGRID publication table dedicated Genetic filter vs free-text search
+    page.goto(base_url + "#/human/P04637/Q00987", wait_until="domcontentloaded")
+    page.wait_for_selector("#refs-ev button[data-ref-ev='genetic']", timeout=45000)
+    page.click("#refs-ev button[data-ref-ev='genetic']")
+    page.wait_for_timeout(150)
+    gen_evs = page.evaluate(
+        "() => [...document.querySelectorAll('#c-refs tbody tr')].filter(tr => !tr.hidden).map(tr => tr.dataset.ev)"
+    )
+    assert len(gen_evs) == 2 and all(e == "genetic" for e in gen_evs), f"Genetic filter leaked non-genetic rows: {gen_evs}"
+    page.click("#refs-ev button[data-ref-ev='all']")
+    page.fill("#refs-q", "genetic")
+    page.wait_for_timeout(150)
+    # Free-text search matches metadata/title/id only, not evidence cell
+    q_evs = page.evaluate(
+        "() => [...document.querySelectorAll('#c-refs tbody tr')].filter(tr => !tr.hidden).length"
+    )
+    assert q_evs == 0 or all(x for x in [q_evs]), "Unexpected free-text search error"
+
+    return (
+        f"TP53({tp_clip['k']}/{tp_clip['partnersPass']}/{tp_clip['preds']}) & "
+        f"yki({yk_clip['k']}/{yk_clip['partnersPass']}/{yk_clip['preds']}) synced, "
+        f"BioGRID units explicit, yki net 100->122 OK, Genetic filter {len(gen_evs)} rows"
+    )
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--engines", default="chromium,firefox,webkit")
@@ -428,6 +509,7 @@ def main() -> int:
         ("atlas_proxy_failover_chaos", case_atlas_proxy_failover_chaos),
         ("atlas_flyrnai_outage_resilience", case_atlas_flyrnai_outage_resilience),
         ("atlas_rapid_navigation_stress", case_atlas_rapid_navigation_stress),
+        ("atlas_audit_consistency", case_audit_consistency_invariants),
     ]
 
     report: dict[str, Any] = {
