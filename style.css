@@ -405,6 +405,7 @@ footer .wrap { padding-block: 22px; font-size: 13px; color: var(--ink-3); displa
 .iface-ps-ctl[hidden] { display: none; }
 .iface-ps-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #6B21A8; }
 #c-pair-afk .card-head.afk-hd-stack { flex-direction: column; align-items: stretch; gap: 8px; }
+#c-pair-afk .card-head.afk-hd-stack > div:first-child { flex: 0 0 auto; }
 #c-pair-afk .card-head.afk-hd-stack .controls { width: 100%; }
 #c-pair-afk .card-head.afk-hd-stack .afk-hd-right { margin-left: auto; }
 
@@ -599,9 +600,9 @@ table.sets { width: 100%; border-collapse: collapse; font-size: 14px; }
 .sets thead th, .sets tr.set-grp th { font-family: var(--sans); }
 .sets .set-cite { margin-left: 10px; font-size: 12.5px; font-weight: 400; }
 @media (max-width: 600px) {
-  .sets:not(.homo-sp) th:nth-child(3), .sets:not(.homo-sp) td:nth-child(3), .sets th:nth-child(5), .sets td:nth-child(5) { display: none; }
-  .sets tr[data-ds="homodimers"] td:nth-child(3) { display: table-cell; }
-  .sets tr[data-ds="homodimers"] td:nth-child(4) { display: none; }
+  .sets:not(.homo-sp):not(.reflist-sets) th:nth-child(3), .sets:not(.homo-sp):not(.reflist-sets) td:nth-child(3), .sets:not(.reflist-sets) th:nth-child(5), .sets:not(.reflist-sets) td:nth-child(5) { display: none; }
+  .sets:not(.reflist-sets) tr[data-ds="homodimers"] td:nth-child(3) { display: table-cell; }
+  .sets:not(.reflist-sets) tr[data-ds="homodimers"] td:nth-child(4) { display: none; }
   .sets .set-name { white-space: normal; }
 }
 @media (max-width: 600px) {   /* the species list keeps its pairs past 10% FPR on a phone: it drops taxon, proteins and pairs */
@@ -648,8 +649,9 @@ button.iso-tag:focus-visible { outline: 2px solid var(--blue); outline-offset: 1
 .sites-note { margin: 10px 0 0; font-size: 12.5px; }
 
 /* status of data reads: bottom center, above the page */
-#loadbar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 60; max-width: min(560px, calc(100vw - 32px)); padding: 9px 14px; border-radius: 10px;
-  background: #1F2B3A; color: #F2F5F8; font-size: 13px; line-height: 1.5; box-shadow: 0 6px 20px rgba(20, 30, 45, 0.25); }
+#loadbar { position: fixed; left: 50%; bottom: max(14px, env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 60; box-sizing: border-box; width: max-content; max-width: min(580px, calc(100vw - 24px)); padding: 9px 14px; border-radius: 10px;
+  background: #1F2B3A; color: #F2F5F8; font-size: 13px; line-height: 1.5; box-shadow: 0 6px 20px rgba(20, 30, 45, 0.25); text-align: center; }
+#loadbar .lb-close { margin-left: 6px; padding: 1px 7px; font-size: 15px; line-height: 1.2; border-color: rgba(242,245,248,.45); }
 #loadbar small { color: #C9D3DD; font-size: 12px; }
 #loadbar.slow { background: #3A3320; }
 #loadbar.fail { background: #5A2320; }
@@ -1402,6 +1404,12 @@ details.livia-drawer > .drawer-body { margin-top: 8px; padding: 10px 12px; borde
 .afk-ovl.o-none { background: #F8FAFC; color: #94A3B8; }
 .afk-site-panel { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: #FAFBFC; }
 .afk-site-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; margin-bottom: 8px; }
+.afk-site-panel th.n + th, .afk-site-panel td.n + td { padding-left: 14px; }
+.reflist .tbl-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+@media (max-width: 600px) { .reflist .sets.reflist-sets th:first-child, .reflist .sets.reflist-sets td:first-child { min-width: 145px; overflow-wrap: break-word; } }
+#pr-out .tbl-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.res-q { min-width: 156px; }
+#nw-go { white-space: nowrap; }
 .afk-license { margin-top: 10px; font-size: 12px; color: var(--ink-3); line-height: 1.5; }
 .afk-license a { color: var(--blue); }
 .btn.afk-jump { background: #F2F7FB; border-color: #C9DCEF; color: #1A5276; font-weight: 600; }
