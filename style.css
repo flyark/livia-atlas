@@ -1416,3 +1416,6 @@ details.livia-drawer > .drawer-body { margin-top: 8px; padding: 10px 12px; borde
 .btn.afk-jump:hover { background: #E4EFF8; border-color: #9CC2E5; }
 .btn.afk-jump.has-clir { background: #EBF7F3; border-color: #A7DAC9; color: #0A5C49; }
 .btn.afk-jump.has-clir:hover { background: #DCF1EA; border-color: #7AC4AD; }
+@supports (content-visibility: auto) {
+  #c-afk, #c-pair-afk, #c-orth, #c-para, #c-refs { content-visibility: auto; contain-intrinsic-size: auto 320px; }
+}

@@ -92,6 +92,82 @@
     return 0;
   }
 
+  // ---------------------------------------------------------------- Persistent IndexedDB LRU cache (cross-browser safe)
+  const _L2dIdb = (() => {
+    const DB_NAME = 'livia-atlas-l2d-v1', STORE = 'blobs', MAX_ENTRIES = 400, MAX_BYTES = 36 * 1024 * 1024, OPEN_MS = 350, READ_MS = 200;
+    let dbP = null, failed = false, writes = 0;
+    const open = () => {
+      if (failed || typeof indexedDB === 'undefined') return Promise.resolve(null);
+      if (dbP) return dbP;
+      dbP = new Promise((resolve) => {
+        let done = false;
+        const fin = (v) => { if (!done) { done = true; resolve(v); } };
+        const t = setTimeout(() => { failed = true; fin(null); }, OPEN_MS);
+        try {
+          const req = indexedDB.open(DB_NAME, 1);
+          req.onupgradeneeded = () => { try { req.result.createObjectStore(STORE, { keyPath: 'k' }); } catch (_e) {} };
+          req.onsuccess = () => { clearTimeout(t); fin(req.result); };
+          req.onerror = () => { clearTimeout(t); failed = true; fin(null); };
+          req.onblocked = () => { clearTimeout(t); failed = true; fin(null); };
+        } catch (_e) { clearTimeout(t); failed = true; fin(null); }
+      });
+      return dbP;
+    };
+    const get = async (key) => {
+      try {
+        const db = await open(); if (!db) return null;
+        return await new Promise((resolve) => {
+          let done = false;
+          const fin = (v) => { if (!done) { done = true; resolve(v); } };
+          const t = setTimeout(() => fin(null), READ_MS);
+          try {
+            const req = db.transaction(STORE, 'readonly').objectStore(STORE).get(key);
+            req.onsuccess = () => { clearTimeout(t); const r = req.result; fin(r && r.v instanceof Uint8Array ? r.v : (r && r.v instanceof ArrayBuffer ? new Uint8Array(r.v) : null)); };
+            req.onerror = () => { clearTimeout(t); fin(null); };
+          } catch (_e) { clearTimeout(t); fin(null); }
+        });
+      } catch (_e) { return null; }
+    };
+    const prune = (db) => {
+      try {
+        const st = db.transaction(STORE, 'readwrite').objectStore(STORE);
+        const rq = st.getAll();
+        rq.onsuccess = () => {
+          try {
+            const all = rq.result || [];
+            let bytes = 0; for (const x of all) bytes += (x && x.bytes) || 0;
+            if (all.length <= MAX_ENTRIES && bytes <= MAX_BYTES) return;
+            all.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+            let left = all.length;
+            for (const x of all) {
+              if (left <= MAX_ENTRIES * 0.8 && bytes <= MAX_BYTES * 0.8) break;
+              st.delete(x.k);
+              left--; bytes -= (x && x.bytes) || 0;
+            }
+          } catch (_e) {}
+        };
+      } catch (_e) {}
+    };
+    const put = (key, u8) => {
+      if (failed || !u8 || !u8.byteLength || u8.byteLength > 4 * 1024 * 1024) return;
+      open().then((db) => {
+        if (!db) return;
+        try {
+          const copy = u8.slice();
+          db.transaction(STORE, 'readwrite').objectStore(STORE).put({ k: key, ts: Date.now(), bytes: copy.byteLength, v: copy });
+          if (++writes % 24 === 0) prune(db);
+        } catch (_e) {}
+      }).catch(() => {});
+    };
+    const clear = () => {
+      open().then((db) => {
+        if (!db) return;
+        try { db.transaction(STORE, 'readwrite').objectStore(STORE).clear(); } catch (_e) {}
+      }).catch(() => {});
+    };
+    return { get, put, clear };
+  })();
+
   // ---------------------------------------------------------------- HTTP Range layer
   const stats = { requests: [], bytes: 0, reset() { this.requests.length = 0; this.bytes = 0; } };
 
@@ -99,6 +175,17 @@
     const fetchFn = opts.fetch || fetch;
     const t0 = (typeof performance !== 'undefined' ? performance : Date).now();
     const end = start + length - 1;
+    const ck = `${url}|${start}-${end}`;
+    if (!opts.noCache && !opts.fetch) {
+      const hit = await _L2dIdb.get(ck);
+      if (hit && hit.length === length) {
+        const ms = (typeof performance !== 'undefined' ? performance : Date).now() - t0;
+        const rec = { url, start, end, bytes: hit.length, status: 206, cached: true, ms: Math.round(ms * 10) / 10, contentRange: null };
+        stats.requests.push(rec);
+        if (typeof opts.onRequest === 'function') opts.onRequest(rec);
+        return hit;
+      }
+    }
     const res = await fetchFn(url, { headers: { Range: `bytes=${start}-${end}` }, cache: 'no-store', signal: opts.signal });
     if (res.status !== 206) {
       try { if (res.body && typeof res.body.cancel === 'function') Promise.resolve(res.body.cancel()).catch(() => {}); } catch (_e) {}
@@ -106,6 +193,7 @@
     }
     const buf = new Uint8Array(await res.arrayBuffer());
     if (buf.length !== length) throw new Error(`L2D: short Range read on ${url} (${buf.length} of ${length} bytes)`);
+    if (!opts.noCache && !opts.fetch) _L2dIdb.put(ck, buf);
     const ms = (typeof performance !== 'undefined' ? performance : Date).now() - t0;
     const rec = { url, start, end, bytes: buf.length, status: res.status, ms: Math.round(ms * 10) / 10, contentRange: res.headers.get('Content-Range') };
     stats.requests.push(rec); stats.bytes += buf.length;
@@ -481,7 +569,7 @@
     return lines.join('\n') + '\n';
   }
 
-  function clearCache() { HEADERS.clear(); BUCKETS.clear(); }
+  function clearCache() { HEADERS.clear(); BUCKETS.clear(); _L2dIdb.clear(); }
 
   // =========================================================================
   // Hybrid C + B + A Interactive 2D Contact Workbench (window.L2D.mountPairCard)

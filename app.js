@@ -236,12 +236,110 @@ const DSC = {}, SPC = {};
 let ROUTE = 0;   // bumped by every navigation: a view still loading for an earlier page stops at its next await
 const stale = (gen) => gen !== ROUTE;
 let ATLAS_STATE = { view: 'loading', isReady: () => false, clusteringReady: () => false, structureReady: () => false, inspect: () => ({ view: 'loading', hash: location.hash }), queryRegion: null };
+// Persistent IndexedDB cache for immutable Atlas data shards (silent fallback if disabled/private mode/slow).
+const _AtlasIdb = (() => {
+  const DB_NAME = 'livia-atlas-data-v1', STORE = 'kv', TTL_MS = 7 * 86400e3, MAX_ENTRIES = 400, OPEN_MS = 350, READ_MS = 200;
+  let dbP = null, failed = false, writes = 0;
+  const open = () => {
+    if (DEV || failed || typeof indexedDB === 'undefined') return Promise.resolve(null);
+    if (dbP) return dbP;
+    dbP = new Promise((resolve) => {
+      let done = false;
+      const fin = (v) => { if (!done) { done = true; resolve(v); } };
+      const t = setTimeout(() => { failed = true; fin(null); }, OPEN_MS);
+      try {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => { try { req.result.createObjectStore(STORE, { keyPath: 'k' }); } catch (_e) {} };
+        req.onsuccess = () => { clearTimeout(t); fin(req.result); };
+        req.onerror = () => { clearTimeout(t); failed = true; fin(null); };
+        req.onblocked = () => { clearTimeout(t); failed = true; fin(null); };
+      } catch (_e) { clearTimeout(t); failed = true; fin(null); }
+    });
+    return dbP;
+  };
+  const get = async (k) => {
+    try {
+      const db = await open(); if (!db) return null;
+      return await new Promise((resolve) => {
+        let done = false;
+        const fin = (v) => { if (!done) { done = true; resolve(v); } };
+        const t = setTimeout(() => fin(null), READ_MS);
+        try {
+          const req = db.transaction(STORE, 'readonly').objectStore(STORE).get(k);
+          req.onsuccess = () => {
+            clearTimeout(t);
+            const r = req.result;
+            if (!r || Date.now() - (r.ts || 0) > TTL_MS) return fin(null);
+            fin(r.v);
+          };
+          req.onerror = () => { clearTimeout(t); fin(null); };
+        } catch (_e) { clearTimeout(t); fin(null); }
+      });
+    } catch (_e) { return null; }
+  };
+  const prune = (db) => {
+    try {
+      const st = db.transaction(STORE, 'readwrite').objectStore(STORE);
+      const rq = st.getAll();
+      rq.onsuccess = () => {
+        try {
+          const all = rq.result || [];
+          if (all.length <= MAX_ENTRIES) return;
+          all.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+          const drop = all.length - Math.floor(MAX_ENTRIES * 0.8);
+          for (let i = 0; i < drop; i++) st.delete(all[i].k);
+        } catch (_e) {}
+      };
+    } catch (_e) {}
+  };
+  const put = (k, v) => {
+    if (DEV || failed || v == null) return;
+    open().then((db) => {
+      if (!db) return;
+      try {
+        db.transaction(STORE, 'readwrite').objectStore(STORE).put({ k, ts: Date.now(), v });
+        if (++writes % 20 === 0) prune(db);
+      } catch (_e) {}
+    }).catch(() => {});
+  };
+  return { get, put };
+})();
+const _isCacheableAtlasUrl = (url) => /\/data\/(?:dom|orth|para|search|species|screens|examples)\//.test(String(url || '')) && !/manifest\.json(?:\?|$)/.test(String(url || ''));
+const _lazyScripts = new Map();
+function loadAtlasScript(src, globalName) {
+  if (window[globalName]) return Promise.resolve(true);
+  if (_lazyScripts.has(src)) return _lazyScripts.get(src);
+  const p = new Promise((resolve) => {
+    let done = false;
+    const fin = (ok) => { if (!done) { done = true; if (!ok) _lazyScripts.delete(src); resolve(ok); } };
+    const t = setTimeout(() => fin(false), 12000);
+    const s = document.createElement('script');
+    s.src = src; s.async = true;
+    s.onload = () => { clearTimeout(t); fin(!!window[globalName]); };
+    s.onerror = () => { clearTimeout(t); fin(false); };
+    document.head.appendChild(s);
+  });
+  _lazyScripts.set(src, p);
+  return p;
+}
+const ensureL2d = () => loadAtlasScript('l2d.js?v=20270101', 'L2D');
+const ensureAfk = () => loadAtlasScript('afk.js?v=20261210', 'AFK');
 // The site's and the data repos' files. GitHub Pages answers 5xx now and then (right after a deploy): one retry, then a
 // message a reader can act on, never a parse error.
 async function getFile(url, as) {
+  const cacheable = _isCacheableAtlasUrl(url);
+  if (cacheable) {
+    const ck = `${as}:${url}`;
+    const hit = await _AtlasIdb.get(ck);
+    if (hit !== null && hit !== undefined) return hit;
+  }
   for (let i = 0; ; i++) {
     let res = null; try { res = await fetch(url); } catch (e) { /* offline, or blocked */ }
-    if (res && res.ok) return as === 'text' ? res.text() : res.json();
+    if (res && res.ok) {
+      const val = as === 'text' ? await res.text() : await res.json();
+      if (cacheable) _AtlasIdb.put(`${as}:${url}`, val);
+      return val;
+    }
     if (i || (res && res.status < 500)) throw new Error(`The atlas data could not be loaded${res ? ` (HTTP ${res.status})` : ''}. Try reloading the page.`);
     await new Promise((r) => setTimeout(r, 1500));
   }
@@ -1937,7 +2035,16 @@ function liviaScript(path) {
   }));
   return LIVIA_JS.get(path);
 }
-const liviaReady = () => Promise.all([liviaScript('js/clip-resolver.js'), liviaScript('js/livia-viewer.js')]);
+const liviaReady = () => Promise.all([liviaScript('js/clip-resolver.js'), liviaScript('js/livia-viewer.js')]).then((r) => {
+  try {
+    if (typeof prefetchMolstarAssets === 'function') {
+      const warm = () => { try { prefetchMolstarAssets(LIVIA); } catch (_e) {} };
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(warm, { timeout: 2500 });
+      else setTimeout(warm, 1800);
+    }
+  } catch (_e) {}
+  return r;
+});
 const safeJsonForScript = (v) => JSON.stringify(v).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 function buildSafeMolstarPage(structData, fmt, comps, extraHead = '') {
   const safeFmt = (fmt === 'pdb' || fmt === 'bcif') ? fmt : 'mmcif';
@@ -6023,7 +6130,8 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
     const fEl = $('#freq-ps'); if (fEl) fEl.onchange = () => { showPsFreq = fEl.checked; if (clustered()) drawFreq(); };
     const fpEl = $('#fp-ps'); if (fpEl) fpEl.onchange = () => { showPsFp = fpEl.checked; if (clustered()) drawHeatmap(); };
   }
-  if (window.AFK) {
+  ensureAfk().then((ok) => {
+    if (!ok || gone() || !window.AFK) return;
     window.AFK.mountProteinCard($('#c-afk'), {
       sp, P, B,
       getSitesOf: () => (clustered() ? sitesOf() : []),
@@ -6045,7 +6153,7 @@ async function viewProtein(spId, q, setId = '', iso = null) {   // setId: only t
       },
       gone,
     }).then((c) => { if (!gone()) _afkProtCtrl = c; }).catch(() => {});
-  }
+  });
   const firstClip = cluster();
   Promise.race([firstClip.catch(() => {}), new Promise((r) => setTimeout(r, 320))]).then(() => { if (!gone()) { if (P.acc) loadDomains(); startHomo(); } });
   { const card = $('#c-orth'); let started = false; const start = () => { if (!started) { started = true; orthInit(); } };   // the orthologs (other species' indexes and bundles) load when the card nears the viewport
@@ -7185,14 +7293,19 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
       L2D_CTRL.setModel(rk);
     }
   };
+  let _l2dLoading = false;
   const initPair2D = async (T) => {
     if (T && T.length >= 2) _l2dT = T;
-    if (_l2dStarted || !window.L2D || !T || T.length < 2) return;
+    if (_l2dStarted || _l2dLoading || !T || T.length < 2) return;
+    _l2dLoading = true;
+    const ok = await ensureL2d();
+    _l2dLoading = false;
+    if (!ok || stale(gen) || _l2dStarted || !window.L2D) return;
     const srcs = resolveL2dSources();
     if (!srcs.length) return;
     _l2dStarted = true;
     const results = await Promise.all(srcs.map(async (src) => {
-      const dec = await lookupL2dInSource(src, T[0].seq, T[1].seq);
+      const dec = await lookupL2dInSource(src, _l2dT[0].seq, _l2dT[1].seq);
       return dec ? { id: src.id, src, dec } : null;
     }));
     if (stale(gen)) return;
@@ -7248,7 +7361,8 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
       app.querySelectorAll('.models .afdb3d').forEach((h) => { structLink(h, x, 'fp-open', 'LIVIA ↗'); if (!h.childElementCount) h.innerHTML = '<span class="muted" title="no AFDB model the Atlas indexes for this pair">–</span>'; }); }); } else none(); }   // a virus pair: its model in LIVIA
   let rsz; window.onresize = () => { clearTimeout(rsz); rsz = setTimeout(() => { const f = $('#iface'); if (f && f._redraw) f._redraw(); }, 150); };
   let _afkPairCtrl = null;
-  if (window.AFK) {
+  ensureAfk().then((ok) => {
+    if (!ok || stale(gen) || !window.AFK) return;
     window.AFK.mountPairCard($('#c-pair-afk'), {
       sp, P, O, part,
       getIface: () => MONO.T,
@@ -7277,7 +7391,7 @@ async function viewPair(spId, q1, q2, setId = '') {   // setId: the scope the pa
       },
       gone: () => stale(gen),
     }).then((c) => { if (!stale(gen)) _afkPairCtrl = c; }).catch(() => {});
-  }
+  });
 }
 
 /* species page: the merged index — its screens, counts and most connected proteins */
