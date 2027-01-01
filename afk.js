@@ -1420,6 +1420,7 @@
     };
     ctrl.selectSite = (pos) => {
       if (!subData || !pos) return;
+      if (typeof window.atlasTrack === 'function') window.atlasTrack('afk/site-select');
       activeTab = 'substrate';
       selectedPos = pos;
       loadSiteDetail(pos);

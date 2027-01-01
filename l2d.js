@@ -3098,6 +3098,7 @@
     }
     q('[data-l2d="toggle-tbl"]').onclick = () => {
       st.showFullTable = !st.showFullTable;
+      if (typeof window.atlasTrack === 'function') window.atlasTrack('2d/full-table');
       q('[data-l2d="tbl-drawer"]').hidden = !st.showFullTable;
       renderAnchors();
       if (st.showFullTable) renderFullTable();
@@ -3115,6 +3116,7 @@
     qAll('[data-l2d="exp-menu"] [data-exp]').forEach((btn) => {
       btn.onclick = () => {
         const kind = btn.dataset.exp;
+        if (typeof window.atlasTrack === 'function') window.atlasTrack('2d/export');
         q('[data-l2d="exp-menu"]').open = false;
         const act = activeIndices();
         const stem = `atlas_${meta.geneA}_${meta.geneB}${st.selectedPatchId ? '_' + st.selectedPatchId : ''}`;
@@ -3319,6 +3321,7 @@
         if (st.destroyed) return;
         const next = (rankBit != null && rankBit >= 1 && rankBit <= meta.maxModels) ? +rankBit : null;
         if (st.selectedRank === next) return;
+        if (typeof window.atlasTrack === 'function') window.atlasTrack('2d/model');
         st.selectedRank = next;
         recompute();
       },

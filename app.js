@@ -322,8 +322,8 @@ function loadAtlasScript(src, globalName) {
   _lazyScripts.set(src, p);
   return p;
 }
-const ensureL2d = () => loadAtlasScript('l2d.js?v=20270101', 'L2D');
-const ensureAfk = () => loadAtlasScript('afk.js?v=20261210', 'AFK');
+const ensureL2d = () => loadAtlasScript('l2d.js?v=20270101b', 'L2D');
+const ensureAfk = () => loadAtlasScript('afk.js?v=20270101b', 'AFK');
 // The site's and the data repos' files. GitHub Pages answers 5xx now and then (right after a deploy): one retry, then a
 // message a reader can act on, never a parse error.
 async function getFile(url, as) {
@@ -3183,7 +3183,7 @@ async function viewAbout() {
         <li>Matrices: Plotly.js. Excel and CSV tables: SheetJS. Compressed release files: fzstd, xz-decompress and fflate. In-browser compute acceleration (cLIP clustering, Leiden communities, Steiner trees): LIVIA WebAssembly engine.</li>
         <li>Reading prediction bundles in the browser: JSZip 3.10. <a href="https://stuk.github.io/jszip/" target="_blank" rel="noopener">stuk.github.io/jszip</a></li>
         <li>Hosting: the site on GitHub Pages; the screens' data files on the Perrimon lab's web server, read by byte range, so a page loads only its own bundles. A copy is archived on <a href="${ARCHIVE}" target="_blank" rel="noopener">Zenodo</a>; when the lab's server does not answer, the pages read that copy instead (for the fly screen, its previous version).</li>
-        <li>Visits are counted with GoatCounter, without cookies.</li>
+        <li>Visits and anonymous UI feature click counts are recorded with GoatCounter, without cookies (fixed action names only, never user queries or identifiers).</li>
       </ul></div></div>`;
 }
 
@@ -10442,6 +10442,47 @@ async function viewNetwork(spId, q) {
 // a page by its kind ('/human', '/human/protein', '/human/pair', '/human/network', '/datasets', '/about', …), and a protein,
 // pair or virus page also as an event named by what it shows ('human/TP53', 'human/TP53/MDM2'), so each one opened counts.
 // Every species of the registry counts under its own id (the list grows with the Atlas; a fixed list sent new species to '/').
+// Cookie-less absolute UI feature click counts (fixed slugs only, no_session: true, 500 ms debounce; zero queries or identifiers).
+const _atlasFeatRe = /^[a-z0-9/_-]{2,64}$/;
+const _atlasFeatLast = new Map();
+function atlasTrack(key, title) {
+  if (typeof key !== 'string' || !_atlasFeatRe.test(key)) return;
+  const now = Date.now();
+  const prev = _atlasFeatLast.get(key) || 0;
+  if (now - prev < 500) return;
+  _atlasFeatLast.set(key, now);
+  const path = `feat/${key}`;
+  try {
+    if (!Array.isArray(window.__atlasTrackedEvents)) window.__atlasTrackedEvents = [];
+    window.__atlasTrackedEvents.push({ path, ts: now });
+    if (window.__atlasTrackedEvents.length > 100) window.__atlasTrackedEvents.shift();
+  } catch (_e) {}
+  try {
+    if (location.protocol === 'file:' || /^(localhost|127\.|\[::1\])/.test(location.hostname)) return;
+    if (window.goatcounter && typeof window.goatcounter.count === 'function') {
+      window.goatcounter.count({ path, title: title || `Atlas feature: ${key}`, event: true, no_session: true });
+    }
+  } catch (_e) {}
+}
+window.atlasTrack = atlasTrack;
+document.addEventListener('click', (e) => {
+  const el = e.target && e.target.closest ? e.target.closest('button, a') : null;
+  if (!el) return;
+  const href = el.getAttribute('href') || '';
+  const txt = (el.textContent || '').trim();
+  if (/flyark\.github\.io\/LIVIA\/universal\.html/i.test(href) || /Open in LIVIA/i.test(txt)) atlasTrack('open-livia');
+  else if (el.closest('#c-afk, #c-pair-afk') && /^#\/[^/]+\/[^/]+\/[^/]+/.test(href)) atlasTrack('afk/open-pair');
+  else if (el.closest('#nw-export-menu') && el.closest('.dm-pop')) atlasTrack('network/export');
+  else if (el.closest('#mono-bar') && el.matches('[data-mode], button')) atlasTrack('pair/3d-mode');
+  else if (el.closest('.chips') && el.closest('#c-fp, #c-sites')) atlasTrack('protein/cluster-select');
+  else if (el.id === 'btn-3d' || el.matches('.afdb3d a, .afdb3d button')) atlasTrack(location.hash.split('/').length >= 4 ? 'pair/3d-open' : 'protein/3d-open');
+}, true);
+document.addEventListener('change', (e) => {
+  const el = e.target;
+  if (!el) return;
+  if (el.id === 'freq-ps' || el.id === 'fp-ps') atlasTrack('protein/psites-toggle');
+  else if (el.id === 'nw-algo' || el.id === 'net-algo' || el.id === 'vn-algo') atlasTrack('network/algo');
+}, true);
 async function trackView() {
   const reg = await registry().catch(() => null), ids = new Set(((reg && reg.species) || []).map((x) => x.id));
   const { parts: P } = hashPath(), title = document.title;
